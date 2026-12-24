@@ -33,3 +33,7 @@ The blueprint uses private Postgres and Key Value connections. Check migrations 
 - [ ] Keep ENABLE_CODING=no on the API and ENABLE_SANDBOX=no on workers until an independent security review and actual sandbox tests pass. Standard Render workers lack a dedicated Docker daemon. Use a separate hardened machine for this option and ensure it is the only job consumer. Never mount a host Docker socket into the public service.
 - [ ] For a reviewed deployment only, follow the runner instructions in the README. Set ENABLE_CODING=yes on the API, ENABLE_SANDBOX=yes on the dedicated worker. Confirm effective memory, CPU, process, network and timeout controls. Add contents and pull request write access only if publishing is needed. Protect branches and CI secrets. Review PR-triggered workflows.
 - [ ] Run dependency scans, test recovery and load-test large inputs and concurrent tenant access. Never enable automatic merges.
+
+## Vercel frontend
+
+Deploy branch issuepilot-ai with root directory web, framework Vite, Node 24, and output dist. With no BACKEND_URL the Vercel build displays the landing page and a sample dashboard screenshot. For live sign-in deploy the FastAPI service and database separately, set BACKEND_URL in Vercel Production to the API HTTPS origin with no path, then redeploy. Set ORIGIN on the API to your production Vercel origin and register that origin plus /auth/github/callback on GitHub. Vercel proxies /api and /auth to the backend. Keep GitHub and AI credentials on the backend only.
