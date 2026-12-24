@@ -4,11 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from issuepilot import github
-from issuepilot.main import app, cfg
+from issuepilot.main import app, cfg, limits
 
 
 @pytest.fixture
 def client(monkeypatch):
+    limits.clear()  # Each test starts with an independent client quota.
     assert cfg.client_id == "test", "Use isolated test settings"
 
     async def fake(path, token="", method="GET", body=None, **params):
@@ -520,3 +521,90 @@ def test_review_and_patch(client, monkeypatch, tmp_path):
     assert client.post(patch, json=data).status_code == 409
     pr["state"] = "closed"
     assert client.post(url).status_code == 409
+
+
+def test_personal_models(client, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from issuepilot import intelligence, providers
+    from issuepilot.db import AISetting, Session, User, save
+    from issuepilot.planning import Checks
+
+    root = "/api/me/models"
+    general = root + "/general"
+    coding = root + "/coding"
+    a = dict(provider="gemini", model="flash", key="example-gemini-key")
+    b = dict(provider="groq", model="llama", key="example-groq-key")
+    assert (
+        client.put(general, json=a, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    )
+    assert client.put(general, json=dict(a, uid=500)).status_code == 422
+    assert client.put(general, json=dict(a, provider="arbitrary")).status_code == 422
+    assert client.put(general, json=dict(a, model=a["key"])).status_code == 422
+    assert client.put(general, json=a).json() == {"ok": True}
+    assert (
+        client.put(general, json=dict(provider="groq", model="llama")).status_code
+        == 422
+    )
+    assert (
+        client.put(general, json=dict(provider="gemini", model="new")).status_code
+        == 200
+    )
+    assert client.get(root).json() == {
+        "general": {"provider": "gemini", "model": "new"}
+    }
+    assert client.put(coding, json=b).status_code == 200
+    assert b["key"] not in client.get(root).text
+    calls = []
+
+    async def post(self, url, headers, json):
+        calls.append((url, json["model"], headers["Authorization"]))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": '{"test_cases":["ok"]}'}}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+    async def run(uid, purpose):
+        async with Session() as db:
+            row = await db.get(AISetting, (uid, purpose))
+            if row:
+                assert a["key"].encode() not in row.credential
+                assert b["key"].encode() not in row.credential
+            async with providers.use_model(db, uid, purpose):
+                await asyncio.sleep(0)
+                if uid == 505:
+                    assert providers.label() is None
+                else:
+                    await intelligence.generate(Checks, "test", {}, [])
+            assert providers.label() is None
+
+    async def concurrent():
+        async with Session.begin() as db:
+            await save(db, User, id=505, login="unconfigured")
+        await asyncio.gather(run(42, "general"), run(42, "coding"), run(505, "general"))
+
+    client.portal.call(concurrent)
+    assert sorted(calls) == sorted(
+        [
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                "new",
+                "Bearer " + a["key"],
+            ),
+            (
+                "https://api.groq.com/openai/v1/chat/completions",
+                "llama",
+                "Bearer " + b["key"],
+            ),
+        ]
+    )
+    assert client.delete(coding).status_code == 200
+    client.portal.call(run, 42, "coding")
+    assert calls[-1][1] == "new"
+    assert client.delete(general).status_code == 200
+    assert client.get(root).json() == {}

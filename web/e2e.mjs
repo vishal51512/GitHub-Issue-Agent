@@ -55,7 +55,9 @@ try {
     default_branch: "main",
   };
   const commit = "a".repeat(40);
+  const models = {};
   const responses = {
+    "/api/me/models": models,
     "/api/repositories/1/pulls": [
       {
         number: 2,
@@ -107,6 +109,17 @@ try {
   };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/me/models/")) {
+      const purpose = path.split("/").pop();
+      assert.equal(route.request().headers()["x-csrf-token"], "example");
+      if (route.request().method() === "DELETE") delete models[purpose];
+      else {
+        const { provider, model, key } = route.request().postDataJSON();
+        assert.equal(key, "example-fake-key");
+        models[purpose] = { provider, model };
+      }
+      return route.fulfill({ json: { ok: true } });
+    }
     if (!active) return route.fulfill({ status: 401, json: {} });
     return route.fulfill({
       json: path.includes("/issues/") ? issues : responses[path] || {},
@@ -147,6 +160,28 @@ try {
   await page.getByPlaceholder("Search by path").fill("app.py");
   await page.getByText("Generate patch").click();
   await page.getByText("Download patch").waitFor();
+  await page.getByRole("link", { name: "Configure coding model" }).click();
+  const general = page.getByRole("form", { name: "General AI" });
+  const coding = page.getByRole("form", { name: "Coding agent" });
+  await general.getByLabel("Provider").selectOption("groq");
+  await general.getByLabel("Model ID").fill("test-model");
+  await general.getByLabel("API key").fill("example-fake-key");
+  await general.getByText("Save general model").click();
+  await page.getByText("Using General AI · Groq · test-model").waitFor();
+  assert.equal(await general.getByLabel("API key").inputValue(), "");
+  await coding.getByLabel("API key").fill("example-fake-key");
+  await coding.getByText("Save coding model").click();
+  await coding.getByText("Remove key").waitFor();
+  assert.equal(models.coding.provider, "gemini");
+  page.once("dialog", (d) => d.accept());
+  await coding.getByText("Remove key").click();
+  await page.getByText("Saved key removed.").waitFor();
+  assert(!models.coding);
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log("Browser smoke test passed");
 } finally {

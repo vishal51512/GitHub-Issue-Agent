@@ -15,6 +15,7 @@ type Pull = {
 };
 type Revision = { commit: string; provider: string | null };
 type Report = Revision & {
+  coding_provider: string | null;
   summary: string;
   tests: string[];
   changed: number;
@@ -94,6 +95,12 @@ export function PatchAgent({
   return (
     <section className="review">
       <h2>Draft a patch</h2>
+      <p>
+        {rev?.provider || "Local edits"} ·{" "}
+        <a className="text-indigo-700 underline" href="#/5">
+          Configure coding model
+        </a>
+      </p>
       <p>
         {target ? "PR #" + target.pull : "Default branch"} ·{" "}
         {rev?.commit.slice(0, 8)} · Preview only. No code runs or changes on
@@ -323,7 +330,7 @@ function ReviewPanel({
         tip,
         pull: pr.number,
         commit: r.commit,
-        provider: r.provider,
+        provider: r.coding_provider,
       });
   }
   return (
@@ -331,6 +338,12 @@ function ReviewPanel({
       <B variant="outline" onClick={back}>
         All pull requests
       </B>
+      <p>
+        {r?.provider || "Local checks"} ·{" "}
+        <a className="text-indigo-700 underline" href="#/5">
+          Configure review model
+        </a>
+      </p>
       <h2>
         <a href={pr.url} target="_blank" rel="noreferrer">
           #{pr.number} {pr.title} ↗

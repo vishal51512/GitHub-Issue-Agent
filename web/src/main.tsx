@@ -1,3 +1,4 @@
+import { Models } from "./Models";
 import { PullRequests, PatchAgent } from "./Review";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
@@ -353,6 +354,7 @@ function App() {
                 {action(
                   "Analyze page",
                   "/api/analysis/" + repo.full_name + "?page=" + page,
+                  "Analyze these issues? If General AI is configured, issue text will be sent to your provider.",
                 )}
               </div>
             )}
@@ -365,50 +367,53 @@ function App() {
             </p>
           )}
           {section === 5 ? (
-            <section>
-              <h2>GitHub account</h2>
-              <p>Signed in as {user.login}</p>
-              <div className="actions">
-                {link}
-                <select
-                  aria-label="Installation"
-                  value={install}
-                  onChange={(e) => {
-                    setOrg(+e.target.value);
-                    setRp(1);
-                    setId(0);
-                    reset();
-                  }}
-                >
-                  {installs.data?.map((i) => (
-                    <option value={i.id} key={i.id}>
-                      {i.owner}
-                    </option>
-                  ))}
-                </select>
-                <B
-                  variant="outline"
-                  disabled={rp <= 1}
-                  onClick={() => setRp(rp - 1)}
-                >
-                  Previous repositories
-                </B>
-                <B
-                  variant="outline"
-                  disabled={repos.data?.length !== 100}
-                  onClick={() => setRp(rp + 1)}
-                >
-                  More repositories
-                </B>
-              </div>
-              <hr />
-              {action(
-                "Delete account",
-                "/api/me",
-                "Permanently delete your local account, indexes and history? This cannot be undone.",
-                true,
-              )}
-            </section>
+            <>
+              <Models csrf={user.csrf} />
+              <section>
+                <h2>GitHub account</h2>
+                <p>Signed in as {user.login}</p>
+                <div className="actions">
+                  {link}
+                  <select
+                    aria-label="Installation"
+                    value={install}
+                    onChange={(e) => {
+                      setOrg(+e.target.value);
+                      setRp(1);
+                      setId(0);
+                      reset();
+                    }}
+                  >
+                    {installs.data?.map((i) => (
+                      <option value={i.id} key={i.id}>
+                        {i.owner}
+                      </option>
+                    ))}
+                  </select>
+                  <B
+                    variant="outline"
+                    disabled={rp <= 1}
+                    onClick={() => setRp(rp - 1)}
+                  >
+                    Previous repositories
+                  </B>
+                  <B
+                    variant="outline"
+                    disabled={repos.data?.length !== 100}
+                    onClick={() => setRp(rp + 1)}
+                  >
+                    More repositories
+                  </B>
+                </div>
+                <hr />
+                {action(
+                  "Delete account",
+                  "/api/me",
+                  "Permanently delete your local account, indexes and history? This cannot be undone.",
+                  true,
+                )}
+              </section>
+            </>
           ) : !repo ? (
             <section>
               <h2>
@@ -579,6 +584,7 @@ function App() {
                                 action(
                                   "Create plan",
                                   "/api/planner/" + i.number + query,
+                                  "Create a plan? If General AI is configured, issue details and code context will be sent to your provider.",
                                 )}
                             </div>
                           </div>

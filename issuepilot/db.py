@@ -68,6 +68,15 @@ def tenant():
     return mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
 
 
+class AISetting(Base):
+    __tablename__ = "ai_settings"
+    uid: Mapped[int] = tenant()
+    purpose: Mapped[str] = mapped_column(primary_key=True)
+    provider: Mapped[str]
+    model: Mapped[str]
+    credential: Mapped[bytes]
+
+
 class GitHubAccount(Base):
     __tablename__ = "accounts"
     uid: Mapped[int] = tenant()
@@ -97,7 +106,7 @@ class Repository(Base):
     name: Mapped[str]
 
 
-async def save(db, model, **values):
+async def save(db, model, /, **values):
     stmt = insert(model).values(**values)
     await db.execute(
         stmt.on_conflict_do_update(

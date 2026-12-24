@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from .db import AnalysisRun, DuplicateCandidate, IssueAnalysis, IssueEmbedding
+from .providers import current
 
 load_dotenv()
 VERSION = "1.0"
@@ -45,17 +46,14 @@ class Insight(BaseModel):
 
 
 def model_config():
-    provider = os.getenv("PROVIDER", "local")
-    return provider, os.getenv(provider.upper() + "_MODEL", "")
+    active = current()
+    return active.provider, active.model
 
 
 async def generate(schema, task, data, usage):
     provider, model = model_config()
-    if (
-        provider not in ("gemini", "groq")
-        or not model
-        or not os.getenv(provider.upper() + "_KEY")
-    ):
+    key = current().key.get_secret_value()
+    if provider not in ("gemini", "groq") or not model or not key:
         raise HTTPException(503, "Configure an AI provider")
     base = {
         "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -76,10 +74,7 @@ async def generate(schema, task, data, usage):
             try:
                 response = await client.post(
                     base + "/chat/completions",
-                    headers={
-                        "Authorization": "Bearer "
-                        + os.environ[provider.upper() + "_KEY"]
-                    },
+                    headers={"Authorization": "Bearer " + key},
                     json=body,
                 )
                 if response.status_code in (401, 403, 400):

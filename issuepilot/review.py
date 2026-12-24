@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import difflib
-import os
 import re
 from pathlib import PurePosixPath
 from typing import Literal
@@ -14,7 +13,8 @@ from pydantic import BaseModel, Field, PositiveInt
 
 from . import github as gh
 from .index import valid
-from .intelligence import generate, model_config
+from .intelligence import generate
+from .providers import label as provider
 
 EXTENSIONS = {
     ".py",
@@ -35,13 +35,6 @@ EXTENSIONS = {
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 NONE = re.compile(r"^(\s*(?:if|elif|while) [a-zA-Z_]\w*(?:\.\w+)* )(==|!=)( None\s*:)")
 SHA = r"^[0-9a-f]{40}$"
-
-
-def provider():
-    name, model = model_config()
-    if name in ("groq", "gemini") and model and os.getenv(name.upper() + "_KEY"):
-        return name
-    return None
 
 
 def eligible(path):

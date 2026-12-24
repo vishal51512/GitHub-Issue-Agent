@@ -35,6 +35,14 @@ flowchart LR
 3. Expand an analyzed issue and choose **Create plan**. Compare proposed changes with the cited source before approval.
 4. Review test output and the diff before publishing any draft. Sandbox execution and publishing are disabled by default.
 
+## Personal AI settings
+
+1. Sign in, open **Settings → AI providers → General AI** and select Gemini or Groq. Enter a model ID supported by your account and a key from [Google AI Studio](https://aistudio.google.com/apikey) or [Groq Console](https://console.groq.com/keys). Save the general model to enable AI for issues, planning, PR reviews and coding. The first request checks provider availability.
+2. To use a different provider or model for patches and coding runs, save separate credentials under **Coding agent**. Remove that override to reuse General AI. Queued coding jobs use settings active when the worker starts.
+3. To replace a key, save a new one. Leave the key blank to change models within the same provider. Changing providers requires a new key. Removing the general key restores server defaults (local by default). Removing a saved key does not revoke it at the provider.
+
+The server encrypts personal keys with the application encryption key. Authentication determines the account. The API only returns provider and model names. Deleting an account also removes its settings. Keep the server encryption key private and stable. Deploy the Alembic migration before updating the API or worker.
+
 ## Pull request review and coding agent
 
 In GitHub App settings, grant **Pull requests → Read-only** and **Contents → Read-only**. Approve the permission update for the installation if prompted.
@@ -42,7 +50,7 @@ In GitHub App settings, grant **Pull requests → Read-only** and **Contents →
 - Open **Pull requests → Review changes**. Local checks inspect supported added lines for conflict markers, debugging statements, whitespace and common Python mistakes. Each report covers up to 30 files. GitHub limits enumeration to 3,000 files. Deleted lines, unsupported paths and unavailable or large patches can hide problems. Check the full diff manually.
 - Select **Draft fix** on a finding, or open **Coding agent** for the default branch. Choose a UTF-8 source file up to 60,000 bytes. Local cleanup trims trailing whitespace outside Markdown and reStructuredText and rewrites simple Python None comparisons. Use exact replacement for a unique snippet. These rules can affect strings, so inspect every change.
 - Download the patch and run `git apply --check issuepilot.patch` on the displayed revision before applying it and running tests. The app refuses a stale source revision. This workflow runs no code, posts no comments and writes nothing to GitHub.
-- Optional AI review sends a bounded selection of added lines to the configured provider. AI edits send the selected file and instructions. Check for sensitive content before confirming. Configure `PROVIDER=gemini`, `GEMINI_MODEL`, `GEMINI_KEY` or the corresponding Groq settings on the API server. Provider charges may apply. These on-demand responses are temporary and usage is excluded from historical totals.
+- Optional AI review sends a bounded selection of added lines to the configured provider. AI edits send the selected file and instructions. Check for sensitive content before confirming. Select a personal provider in **Settings → AI providers**. Provider charges may apply. These on-demand responses are temporary and usage is excluded from historical totals.
 
 ## GitHub Issue Agent CLI
 

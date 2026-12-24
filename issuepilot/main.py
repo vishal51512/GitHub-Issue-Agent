@@ -19,9 +19,11 @@ from redis.asyncio import Redis
 from sqlalchemy import delete, text
 
 from . import github as gh
+from . import providers
 from . import review as reviews
 from .coding import CodingRun, publish
 from .db import (
+    AISetting,
     AnalysisRun,
     AuditEvent,
     CodeSymbol,
@@ -287,6 +289,25 @@ async def me(req: Request, ctx: Ctx):
     )
 
 
+@app.get("/api/me/models")
+async def model_settings(ctx: Ctx):
+    return await providers.settings(ctx[0], ctx[1])
+
+
+@app.put("/api/me/models/{purpose}")
+async def save_model(ctx: Ctx, purpose: providers.Purpose, data: providers.Input):
+    await providers.update(ctx[0], ctx[1], purpose, data)
+    return {"ok": True}
+
+
+@app.delete("/api/me/models/{purpose}")
+async def remove_model(ctx: Ctx, purpose: providers.Purpose):
+    await ctx[0].execute(
+        delete(AISetting).where(AISetting.uid == ctx[1], AISetting.purpose == purpose)
+    )
+    return {"ok": True}
+
+
 @app.post("/auth/logout")
 async def logout(req: Request, ctx: Ctx):
     await ctx[0].execute(delete(OAuthSession).where(OAuthSession.digest == sid(req)))
@@ -350,7 +371,8 @@ async def required(store, model, key):
 @app.post("/api/analysis/{owner}/{repo}")
 async def analyze_page(ctx: Ctx, owner: Name, repo: Name, page: Page = 1):
     s = await store_for(ctx, owner + "/" + repo)
-    return await analyze(s, await gh.issues(ctx, s.repo, page, 10))
+    async with providers.use_model(ctx[0], ctx[1], "general"):
+        return await analyze(s, await gh.issues(ctx, s.repo, page, 10))
 
 
 @app.get("/api/analysis/issues/{issue_number}")
@@ -429,7 +451,8 @@ async def query(
 
 @app.post("/api/planner/{issue_number}")
 async def start_plan(ctx: Ctx, issue_number: int, repository_id: int):
-    return await plan(await store_for(ctx, repository_id), issue_number)
+    async with providers.use_model(ctx[0], ctx[1], "general"):
+        return await plan(await store_for(ctx, repository_id), issue_number)
 
 
 @app.get("/api/planner/runs/{run_id}")
@@ -603,7 +626,11 @@ async def list_pulls(ctx: Ctx, id: int, page: Page = 1):
 async def review_pull(
     ctx: Ctx, id: int, number: int = Path(gt=0), page: Page = 1, ai: bool = False
 ):
-    return await reviews.review(await store_for(ctx, id), number, page, ai)
+    async with providers.use_model(ctx[0], ctx[1], "general"):
+        report = await reviews.review(await store_for(ctx, id), number, page, ai)
+    async with providers.use_model(ctx[0], ctx[1], "coding"):
+        report["coding_provider"] = providers.label()
+    return report
 
 
 @app.get("/api/repositories/{id}/coding/sources")
@@ -612,18 +639,21 @@ async def coding_sources(ctx: Ctx, id: int, pull: int | None = Query(None, gt=0)
     store = Store(ctx, repo)
     sha = await reviews.snapshot(store, meta["default_branch"], pull)
     paths, truncated = await reviews.sources(store, sha)
+    async with providers.use_model(ctx[0], ctx[1], "coding"):
+        coding_label = providers.label()
     return dict(
         commit=sha,
         paths=sorted(paths),
         truncated=truncated,
-        provider=reviews.provider(),
+        provider=coding_label,
     )
 
 
 @app.post("/api/repositories/{id}/coding/patch")
 async def coding_patch(ctx: Ctx, id: int, task: reviews.Draft):
     repo, meta = await gh.authorize(ctx, id)
-    return await reviews.draft_patch(Store(ctx, repo), meta["default_branch"], task)
+    async with providers.use_model(ctx[0], ctx[1], "coding"):
+        return await reviews.draft_patch(Store(ctx, repo), meta["default_branch"], task)
 
 
 if os.path.isdir("web/dist"):

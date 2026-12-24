@@ -10,6 +10,7 @@ from .coding import CodingRun, execute
 from .db import GitHubAccount, IndexingJob, Repository, Session, Store, cipher
 from .github import authorize
 from .index import index_repo
+from .providers import use_model
 
 
 async def enqueue(store, kind, **args):
@@ -40,8 +41,11 @@ async def work():
             await db.get(Repository, (row.uid, row.repo), with_for_update=True)
             repo, _ = await authorize(ctx, row.repo)
             store = Store(ctx, repo)
-            handler = index_repo if row.data["kind"] == "index" else execute
-            result = await handler(store, **row.data["args"])
+            if row.data["kind"] == "index":
+                result = await index_repo(store, **row.data["args"])
+            else:
+                async with use_model(db, row.uid, "coding"):
+                    result = await execute(store, **row.data["args"])
             status = dict(status="complete", result=result)
     except Exception as e:
         status = dict(status="failed", error=type(e).__name__)
