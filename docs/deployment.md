@@ -33,3 +33,17 @@ The blueprint uses private Postgres and Key Value connections. Check migrations 
 - [ ] Keep ENABLE_CODING=no on the API and ENABLE_SANDBOX=no on workers until an independent security review and actual sandbox tests pass. Standard Render workers lack a dedicated Docker daemon. Use a separate hardened machine for this option and ensure it is the only job consumer. Never mount a host Docker socket into the public service.
 - [ ] For a reviewed deployment only, follow the runner instructions in the README. Set ENABLE_CODING=yes on the API, ENABLE_SANDBOX=yes on the dedicated worker. Confirm effective memory, CPU, process, network and timeout controls. Add contents and pull request write access only if publishing is needed. Protect branches and CI secrets. Review PR-triggered workflows.
 - [ ] Run dependency scans, test recovery and load-test large inputs and concurrent tenant access. Never enable automatic merges.
+
+## Vercel frontend
+
+Deploy branch issuepilot-ai with root directory web, framework Vite, Node 24, and output dist. With no BACKEND_URL the Vercel build displays the landing page and a sample dashboard screenshot. For live sign-in deploy the FastAPI service and database separately, set BACKEND_URL in Vercel Production to the API HTTPS origin with no path, then redeploy. Set ORIGIN on the API to your production Vercel origin and register that origin plus /auth/github/callback on GitHub. Vercel proxies /api and /auth to the backend. Keep GitHub and AI credentials on the backend only.
+
+### IssuePilot's free Singapore deployment
+
+The Render Docker web service on branch issuepilot-ai uses the Supabase session pooler over TLS on port 5432. PRIVATE_SCHEMA=true selects the private issuepilot schema. The dedicated issuepilot_app login has data access only. Run future migrations separately as an administrator with the same search path. Generate the SQL for the installed revision with `alembic upgrade CURRENT_REVISION:head --sql` and grant the runtime role only the necessary privileges on new objects. Keep DATABASE_URL and ENCRYPTION_KEY private and stable.
+
+The health check at /api/health reads the users table without returning user data. Until GitHub is configured, the frontend offers a dashboard screenshot and authentication endpoints return 503. Set APP_ID, APP_SLUG, CLIENT_ID and CLIENT_SECRET in the Render service environment and add the GitHub App private key as a secret file named app.pem. Register https://issuepilot-ai-ten.vercel.app/auth/github/callback as the GitHub App callback. The API defaults to local analysis. Optional model keys and model names belong on Render.
+
+Free web services can sleep. The separate indexing and coding worker and Redis are not included in this deployment. Avoid provisioning the managed services in render.yaml unless you have reviewed pricing.
+
+Supabase TLS uses verify-full with PGSSLROOTCERT=/app/issuepilot/supabase-ca.crt. The included [Supabase Root 2021 CA](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt) is a public certificate. Replace it with the trusted CA from Supabase Database Settings on rotation or before April 26, 2031. The session pooler connection uses port 5432 and the issuepilot_app login qualified by project reference. Render uses PORT=8000. The /api/health route on the frontend proxies to the same database check as /health on Render.

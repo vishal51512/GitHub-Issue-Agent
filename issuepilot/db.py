@@ -15,11 +15,22 @@ class Settings(BaseSettings):
         env_file=".env", extra="ignore", hide_input_in_errors=True
     )
     database_url: SecretStr
-    client_id: str
-    client_secret: SecretStr
-    app_id: PositiveInt
-    app_slug: str
-    private_key_file: Path
+    client_id: str = ""
+    client_secret: SecretStr = SecretStr("")
+    app_id: PositiveInt | None = None
+    app_slug: str = ""
+    private_key_file: Path = Path("/etc/secrets/app.pem")
+    private_schema: bool = False
+
+    @property
+    def github_ready(self) -> bool:
+        return bool(
+            self.client_id
+            and self.client_secret.get_secret_value()
+            and self.app_id
+            and self.app_slug
+        )
+
     encryption_key: SecretStr
     origin: str
 
@@ -34,6 +45,11 @@ engine = create_async_engine(
     .replace("postgres://", "postgresql+asyncpg://", 1),
     hide_parameters=True,
     pool_pre_ping=True,
+    pool_size=3,
+    max_overflow=2,
+    connect_args={"server_settings": {"search_path": "issuepilot"}}
+    if cfg.private_schema
+    else {},
 )
 Session = async_sessionmaker(engine, expire_on_commit=False)
 

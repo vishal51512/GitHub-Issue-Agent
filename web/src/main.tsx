@@ -128,7 +128,7 @@ function Brand() {
     </strong>
   );
 }
-function Login() {
+function Login({ preview = false } = {}) {
   return (
     <main className="landing">
       <Brand />
@@ -144,12 +144,12 @@ function Login() {
           each change before it ships.
         </p>
         <B asChild>
-          <a href="/auth/github/login">
-            Continue with GitHub <ArrowRight />
+          <a href={preview ? "/dashboard-preview.png" : "/auth/github/login"}>
+            {preview ? "Preview dashboard" : "Continue with GitHub"} <ArrowRight />
           </a>
         </B>
         <div className="safe">
-          <ShieldCheck /> You choose which repositories to connect.
+          <ShieldCheck /> {preview ? "Sample data · GitHub sign-in awaits API setup." : "You choose which repositories to connect."}
         </div>
       </div>
       <div className="sky" aria-hidden="true">
@@ -210,7 +210,9 @@ function App() {
   });
   if (me.isPending) return <p className="p-10">Opening workspace…</p>;
   if (!me.data)
-    return me.error.message === "Sign in required" ? (
+    return me.error.message === "GitHub setup pending" ? (
+      <Login preview />
+    ) : me.error.message === "Sign in required" ? (
       <Login />
     ) : (
       <p role="alert">Service unavailable. Reload to retry.</p>
@@ -746,7 +748,7 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={qc}>
     <HashRouter>
-      <App />
+      {import.meta.env.VITE_PREVIEW_ONLY === "true" ? <Login preview /> : <App />}
     </HashRouter>
   </QueryClientProvider>,
 );
