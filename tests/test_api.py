@@ -380,3 +380,10 @@ def test_redis_quota(client, monkeypatch):
     finally:
         client.portal.call(redis.delete, key)
         client.portal.call(redis.aclose)
+
+
+def test_unconfigured_github(client, monkeypatch):
+    monkeypatch.setattr(cfg, "app_id", None)
+    assert client.get("/api/health").json() == {"status": "ok", "github_ready": False}
+    assert client.get("/auth/github/login").status_code == 503
+    assert client.get("/api/me").status_code == 503

@@ -210,7 +210,9 @@ function App() {
   });
   if (me.isPending) return <p className="p-10">Opening workspace…</p>;
   if (!me.data)
-    return me.error.message === "Sign in required" ? (
+    return me.error.message === "GitHub setup pending" ? (
+      <Login preview />
+    ) : me.error.message === "Sign in required" ? (
       <Login />
     ) : (
       <p role="alert">Service unavailable. Reload to retry.</p>

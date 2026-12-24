@@ -135,6 +135,8 @@ redis = Redis.from_url(os.environ["REDIS_URL"]) if os.getenv("REDIS_URL") else N
 
 
 async def identity(req: Request):
+    if not cfg.github_ready:
+        raise HTTPException(503, "GitHub setup pending")
     async with Session() as db:
         session = await db.get(OAuthSession, sid(req))
         if not session or not session.uid or session.expires <= now():
@@ -176,11 +178,12 @@ Page = Annotated[int, Query(ge=1, le=10000)]
 callback = cfg.origin + "/auth/github/callback"
 
 
+@app.get("/api/health")
 @app.get("/health")
 async def health():
     async with Session() as db:
-        await db.execute(text("select 1"))
-    return {"status": "ok"}
+        await db.execute(text("select id from users limit 0"))
+    return {"status": "ok", "github_ready": cfg.github_ready}
 
 
 def redirect(url, raw, ttl):
@@ -193,6 +196,8 @@ def redirect(url, raw, ttl):
 
 @app.get("/auth/github/login")
 async def login(req: Request):
+    if not cfg.github_ready:
+        raise HTTPException(503, "GitHub setup pending")
     raw, state = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(raw.encode()).digest())

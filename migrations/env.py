@@ -15,4 +15,9 @@ async def main():
     await engine.dispose()
 
 
-asyncio.run(main())
+if context.is_offline_mode():
+    context.configure(dialect_name="postgresql", literal_binds=True)
+    with context.begin_transaction():
+        context.run_migrations()
+else:
+    asyncio.run(main())
