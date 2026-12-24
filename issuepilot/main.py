@@ -118,6 +118,12 @@ async def repositories(ctx:Ctx,installation_id:int=Query(gt=0),page:Page=1):
 async def repository(ctx:Ctx,repository_id:int):
     return (await gh.authorize(ctx,repository_id))[1]
 
+@app.get("/api/issues/{issue_number}/related-code")
+async def related(ctx:Ctx,repository_id:int,issue_number:int):
+    s=await store_for(ctx,repository_id)
+    item=await required(s,IssueAnalysis,issue_number)
+    return await search(s,item["estimate"]["summary"])
+
 @app.get("/api/issues/{owner}/{repo}")
 async def issues(ctx:Ctx,owner:Name,repo:Name,page:Page=1,per_page:int=Query(20,ge=1,le=100),comments:bool=False):
     record,_=await gh.authorize(ctx,owner+"/"+repo)
@@ -162,3 +168,32 @@ async def statistics(ctx:Ctx,owner:Name,repo:Name):
     from collections import Counter
     rows=await priorities(ctx,owner,repo)
     return {k:Counter(r["estimate"][k] for r in rows) for k in ("category","priority","complexity")}
+
+from .index import search
+from .worker import enqueue
+from .db import RepositoryIndex,CodeSymbol,IndexingJob
+
+@app.post("/api/repositories/{id}/index",status_code=202)
+async def index(ctx:Ctx,id:int,ref:str|None=Query(None,max_length=200)):
+    repo,info=await gh.authorize(ctx,id)
+    if info["size"]>100000:raise HTTPException(413,"Repository too large")
+    return await enqueue(Store(ctx,repo),"index",ref=ref or info["default_branch"])
+
+@app.get("/api/repositories/{id}/jobs")
+async def jobs(ctx:Ctx,id:int):
+    return sorted((await (await store_for(ctx,id)).all(IndexingJob)).values(),key=lambda x:-x["at"])
+
+@app.get("/api/repositories/{id}/structure")
+async def structure(ctx:Ctx,id:int):
+    return await required(await store_for(ctx,id),RepositoryIndex,"current")
+
+@app.get("/api/repositories/{id}/symbols")
+async def symbols(ctx:Ctx,id:int):
+    s=await store_for(ctx,id)
+    info=await required(s,RepositoryIndex,"current")
+    return {p:v for p,v in (await s.all(CodeSymbol)).items() if p in info["hashes"]}
+
+@app.get("/api/repositories/{id}/search")
+async def query(ctx:Ctx,id:int,q:str=Query(min_length=2,max_length=500),language:str|None=None):
+    return await search(await store_for(ctx,id),q,language)
+

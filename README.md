@@ -47,3 +47,9 @@ Sign in at /auth/github/login, use /api/me for the install link, then list /api/
 POST /api/analysis/OWNER/REPO processes one page of ten GitHub results. GET /api/analysis/issues/N and /api/analysis/duplicates/N require repository_id. Use /api/analysis/statistics/OWNER/REPO and /api/analysis/priority/OWNER/REPO for cached results. Refresh after edits. Old snapshots can include closed issues. Scores and priorities are estimates.
 
 PROVIDER=local uses basic title rules. For structured inference choose gemini or groq and supply its model and key. Only enable this with permission to send issue and code data to that provider. Set input and output prices in USD per million tokens for cost estimates. Missing prices produce null. FastEmbed downloads BGE small English v1.5 on first use. FAISS compares normalized vectors, suggesting pairs at cosine 0.85 or above for human review.
+
+### Indexing
+
+Run `python -m issuepilot.worker` separately for the PostgreSQL job queue. POST /api/repositories/ID/index with optional ref (branch or full commit), poll /api/repositories/ID/jobs, then use /structure, /symbols or /search?q=...&language=python under the repository URL. Related code uses /api/issues/N/related-code?repository_id=ID. Analyze the issue first.
+
+The worker fetches a shallow bare Git snapshot over HTTPS, without checkout or execution. Limits include 100 MB Git pack, 600 text files, 5 MB aggregate and 200 KB per file. Indexing reuses unchanged hashes. Structure includes manifest excerpts. Dependency edges estimate symbol references by name. Search scores combine cosine similarity with a small edge bonus, and indicate relevance only. Treat private source, analyses and embeddings as sensitive database content.

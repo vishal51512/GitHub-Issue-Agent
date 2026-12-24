@@ -99,3 +99,10 @@ class Store:
 
     async def put(self,model,key,data):
         await save(self.db,model,uid=self.uid,repo=self.repo.id,key=str(key),data=data)
+
+class RepositoryIndex(Artifact):__tablename__="repo_index"
+class CodeFile(Artifact):__tablename__="code_files"
+class CodeChunk(Artifact):__tablename__="code_chunks"
+class CodeSymbol(Artifact):__tablename__="symbols"
+class DependencyEdge(Artifact):__tablename__="edges"
+class IndexingJob(Artifact):__tablename__="index_jobs"

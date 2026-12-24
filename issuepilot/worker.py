@@ -1,0 +1,38 @@
+"""Database-backed job queue. Workers claim jobs with SKIP LOCKED."""
+import asyncio,time,uuid,logging
+from sqlalchemy import select
+from .db import Session,GitHubAccount,cipher,IndexingJob,Store
+from .github import authorize
+from .index import index_repo
+
+async def enqueue(store,kind,**args):
+    job=dict(id=str(uuid.uuid4()),kind=kind,status="queued",at=time.time(),args=args)
+    await store.put(IndexingJob,job["id"],job)
+    return job
+
+async def work():
+    async with Session.begin() as db:
+        stmt=select(IndexingJob).where(IndexingJob.data["status"].astext=="queued").order_by(IndexingJob.data["at"].astext).with_for_update(skip_locked=True).limit(1)
+        row=await db.scalar(stmt)
+        if not row:return False
+        row.data=dict(row.data,status="running",started=time.time())
+    try:
+        async with Session.begin() as db:
+            account=await db.get(GitHubAccount,row.uid)
+            ctx=db,row.uid,cipher.decrypt(account.token).decode()
+            repo,_=await authorize(ctx,row.repo)
+            store=Store(ctx,repo)
+            result=await index_repo(store,**row.data["args"])
+            status=dict(status="complete",result=result)
+    except Exception as e:
+        status=dict(status="failed",error=type(e).__name__)
+    async with Session.begin() as db:
+        current=await db.get(IndexingJob,(row.uid,row.repo,row.key))
+        if current:current.data=dict(current.data,**status,finished=time.time())
+    return True
+
+async def loop():
+    while True:
+        if not await work():await asyncio.sleep(2)
+
+if __name__=="__main__":asyncio.run(loop())

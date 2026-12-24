@@ -10,3 +10,9 @@ def test_quality():
     scores=[nearest([v],w,1)[0][1] for v,w in zip(vectors[::2],vectors[1::2])]
     print("duplicate cosine",scores)
     assert sum((s>=.85)==p[2] for s,p in zip(scores,pairs))>=3
+
+def test_parsers():
+    from issuepilot.index import parse,valid
+    for ext,src in {"js":"function signIn() {}","ts":"function signIn(): void {}","py":"def signIn(): pass","java":"class Auth { void signIn() {} }","cpp":"void signIn() {}"}.items():
+        assert any(s["name"]=="signIn" for s in parse("app."+ext,src)["symbols"])
+    assert not valid("../secret")

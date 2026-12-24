@@ -48,3 +48,14 @@ def test_analysis(client):
     assert client.post(url).json()["total"]==1
     assert client.post(url).json()["changed"]==0
     assert client.get("/api/analysis/issues/7?repository_id=70").json()["estimate"]["category"]=="Bug"
+
+def test_index(client,monkeypatch):
+    from issuepilot import index,worker
+    async def token(*a):return "test"
+    monkeypatch.setattr(index,"installation_token",token)
+    monkeypatch.setattr(index,"acquire",lambda *a:("abc",{"login.py":"def login():\n    # Crash on login\n    pass","export.py":"def export_csv(): pass","theme.ts":"function darkMode() {}"}))
+    assert client.post("/api/repositories/70/index").status_code==202
+    assert client.portal.call(worker.work)
+    assert client.get("/api/repositories/70/jobs").json()[0]["status"]=="complete"
+    for q,path in [("Crash on login","login.py"),("export csv","export.py"),("dark mode","theme.ts")]:
+        assert client.get("/api/repositories/70/search",params={"q":q}).json()[0]["path"]==path
