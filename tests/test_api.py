@@ -1,0 +1,358 @@
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from fastapi.testclient import TestClient
+
+from issuepilot import github
+from issuepilot.main import app, cfg
+
+
+@pytest.fixture
+def client(monkeypatch):
+    assert cfg.client_id == "test", "Use isolated test settings"
+
+    async def fake(path, token="", method="GET", body=None, **params):
+        repo = dict(id=70, full_name="org/demo", default_branch="main", size=10)
+        if path == "oauth":
+            return dict(access_token="restricted")
+        if path == "/user":
+            return dict(id=42, login="pilot")
+        if path == "/user/installations":
+            return dict(
+                installations=[
+                    dict(id=12, app_id=cfg.app_id, account=dict(login="org"))
+                ]
+            )
+        if path == "/user/installations/12/repositories":
+            return dict(repositories=[repo])
+        if path == "/repos/org/demo":
+            return repo
+        if path == "/repos/org/demo/issues":
+            return [
+                dict(
+                    number=7,
+                    title="Crash on login",
+                    body="Expected to sign in",
+                    state="open",
+                    labels=[],
+                    comments=1,
+                ),
+                dict(pull_request={}),
+            ]
+        if path.endswith("/comments"):
+            return [dict(body="repro", created_at=None, updated_at=None)]
+        raise github.HTTPException(404)
+
+    monkeypatch.setattr(github, "request", fake)
+    with TestClient(app, base_url=cfg.origin, follow_redirects=False) as c:
+        r = c.get("/auth/github/login")
+        state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+        url = "/auth/github/callback?code=abc&state="
+        assert c.get(url + "x" * 40).status_code == 400
+        assert c.get(url + state).status_code == 303
+        assert c.get(url + state).status_code == 400
+        assert c.get("/api/installations").json()[0]["id"] == 12
+        assert c.get("/api/repositories?installation_id=12").json()[0]["id"] == 70
+        assert c.post("/auth/logout").status_code == 403
+        c.headers.update(
+            {"Origin": cfg.origin, "X-CSRF-Token": c.get("/api/me").json()["csrf"]}
+        )
+        yield c
+        from issuepilot.db import engine
+
+        c.portal.call(engine.dispose)
+
+
+def test_access(client):
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/repositories/71").status_code == 404
+    assert client.get("/api/repositories?installation_id=99").status_code == 404
+    items = client.get("/api/issues/org/demo?comments=true").json()
+    assert len(items) == 1 and items[0]["discussion"][0]["body"] == "repro"
+    assert "restricted" not in client.get("/api/me").text
+    assert client.post("/auth/logout").status_code == 200
+    assert client.get("/api/me").status_code == 401
+
+
+def test_analysis(client):
+    url = "/api/analysis/org/demo"
+    assert client.post(url).json()["total"] == 1
+    assert client.post(url).json()["changed"] == 0
+    assert (
+        client.get("/api/analysis/issues/7?repository_id=70").json()["estimate"][
+            "category"
+        ]
+        == "Bug"
+    )
+
+
+def test_index(client, monkeypatch):
+    from issuepilot import index, worker
+
+    async def token(*a):
+        return "test"
+
+    monkeypatch.setattr(index, "installation_token", token)
+    monkeypatch.setattr(
+        index,
+        "acquire",
+        lambda *a: (
+            "abc",
+            {
+                "login.py": "def login():\n    # Crash on login\n    pass",
+                "export.py": "def export_csv(): pass",
+                "theme.ts": "function darkMode() {}",
+            },
+        ),
+    )
+    assert client.post("/api/repositories/70/index").status_code == 202
+    assert client.portal.call(worker.work)
+    assert client.get("/api/repositories/70/jobs").json()[0]["status"] == "complete"
+    for q, path in [
+        ("Crash on login", "login.py"),
+        ("export csv", "export.py"),
+        ("dark mode", "theme.ts"),
+    ]:
+        assert (
+            client.get("/api/repositories/70/search", params={"q": q}).json()[0]["path"]
+            == path
+        )
+    client.post("/api/analysis/org/demo")
+    run = client.post("/api/planner/7?repository_id=70").json()
+    assert run["status"] == "pending" and len(run["trace"]) == 7
+    assert run["result"]["affected_files"] == ["login.py"]
+    prefix = "/api/planner/runs/" + run["id"]
+    assert (
+        client.post(prefix + "/approve?repository_id=70").json()["status"] == "approved"
+    )
+    assert client.post(prefix + "/reject?repository_id=70").status_code == 409
+    from issuepilot import coding
+
+    async def generate(*args):
+        return coding.Edits(
+            files={"login.py": "def login():\n    return True\n"},
+            summary="test",
+            risks=[],
+        )
+
+    async def sandbox(files, suite):
+        return dict(exit_code=0)
+
+    monkeypatch.setattr(coding, "generate", generate)
+    monkeypatch.setattr(coding, "sandbox", sandbox)
+
+    def action(a):
+        return client.post("/api/coding/" + run["id"] + "/" + a + "?repository_id=70")
+
+    monkeypatch.delenv("ENABLE_CODING", raising=False)
+    assert action("start").status_code == 403
+    monkeypatch.setenv("ENABLE_CODING", "yes")
+    assert action("start").status_code == 200
+    assert action("approve").status_code == 409
+    assert client.portal.call(worker.work)
+    assert action("create-draft-pr").status_code == 409
+    assert action("approve").json()["report"]["added"] == 1
+    assert action("cancel").status_code == 200
+    assert action("create-draft-pr").status_code == 409
+
+
+def test_execution_guards(monkeypatch):
+    import asyncio
+
+    from issuepilot import coding
+
+    for path in [
+        "../x.py",
+        ".github/workflows/a.py",
+        "hook.sh",
+        "/file.py",
+        "a/.git/b.py",
+    ]:
+        with pytest.raises(ValueError):
+            coding.validate({path: "original"}, {path: "new"}, [path])
+    monkeypatch.delenv("ENABLE_SANDBOX", raising=False)
+    with pytest.raises(RuntimeError):
+        asyncio.run(coding.sandbox({}, "unittest"))
+
+
+def test_isolation_and_deletion(client, monkeypatch):
+    from issuepilot.db import (
+        GitHubAccount,
+        IssueAnalysis,
+        Repository,
+        Session,
+        User,
+        cipher,
+        save,
+    )
+
+    async def seed():
+        async with Session.begin() as db:
+            await save(db, User, id=500, login="other")
+            await save(db, GitHubAccount, uid=500, token=cipher.encrypt(b"other"))
+            await save(
+                db, Repository, uid=500, id=99, name="org/private", installation=20
+            )
+            await save(
+                db, IssueAnalysis, uid=500, repo=70, key="555", data={"secret": "other"}
+            )
+            assert (await db.get(GitHubAccount, 42)).token != b"restricted"
+
+    client.portal.call(seed)
+    assert client.get("/api/repositories/99").status_code == 404
+    assert client.get("/api/analysis/issues/555?repository_id=70").status_code == 404
+    assert client.delete("/api/me").status_code == 200
+    assert client.get("/api/me").status_code == 401
+
+    async def verify():
+        async with Session() as db:
+            assert await db.get(User, 500)
+            assert not await db.get(Repository, (42, 70))
+
+    client.portal.call(verify)
+
+
+def test_revoked(client, monkeypatch):
+    original = github.request
+
+    async def revoked(path, *a, **kw):
+        if path.startswith("/user/installations/"):
+            return {"repositories": []}
+        return await original(path, *a, **kw)
+
+    monkeypatch.setattr(github, "request", revoked)
+    assert client.get("/api/repositories/70").status_code == 404
+
+
+def test_jwt_and_renewal(monkeypatch):
+    import asyncio
+
+    import jwt
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    pub = load_pem_private_key(cfg.private_key_file.read_bytes(), None).public_key()
+    calls = []
+
+    async def fake(path, token, method, body):
+        claims = jwt.decode(token, pub, algorithms=["RS256"])
+        assert claims["exp"] - claims["iat"] < 600
+        assert (
+            body["repository_ids"] == [70] and body["permissions"]["contents"] == "read"
+        )
+        calls.append(path)
+        return {"token": "token" + str(len(calls))}
+
+    monkeypatch.setattr(github, "request", fake)
+    assert asyncio.run(github.installation_token(12, 70)) != asyncio.run(
+        github.installation_token(12, 70)
+    )
+
+
+@pytest.mark.parametrize("provider", ["gemini", "groq"])
+def test_provider(provider, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from issuepilot import intelligence as ai
+    from issuepilot.planning import Checks
+
+    monkeypatch.setenv("PROVIDER", provider)
+    monkeypatch.setenv(provider.upper() + "_KEY", "fake")
+    monkeypatch.setenv(provider.upper() + "_MODEL", "mock")
+
+    async def post(self, url, headers, json):
+        assert "untrusted" in json["messages"][0]["content"]
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "choices": [{"message": {"content": '{"test_cases":["case"]}'}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    usage = []
+    assert asyncio.run(ai.generate(Checks, "test", {}, usage)).test_cases == ["case"]
+    assert usage[0]["tokens"] == 7
+
+
+def test_publication_contract(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from issuepilot import coding
+
+    store = SimpleNamespace(
+        repo=SimpleNamespace(name="acme/demo", id=70, installation=12), token="user"
+    )
+    calls = []
+
+    async def token(*args, **kwargs):
+        assert kwargs["write"]
+        return "installation"
+
+    async def fake(path, auth, method="GET", body=None):
+        if path == "/repos/acme/demo":
+            assert auth == "user"
+            return {"permissions": {"push": True}, "default_branch": "main"}
+        if path.endswith("/commits/main"):
+            return {"sha": "base", "commit": {"tree": {"sha": "root"}}}
+        assert auth == "installation" and method == "POST"
+        calls.append((path, body))
+        if path.endswith("/pulls"):
+            assert body["draft"] and body["head"] == "issuepilot/run"
+            return {"html_url": "https://github.com/acme/demo/pull/1"}
+        return {"sha": "new"}
+
+    monkeypatch.setattr(github, "request", fake)
+    monkeypatch.setattr(github, "installation_token", token)
+    run = dict(id="run", commit="stale", number=7, files={"demo.py": "x = 1"})
+    with pytest.raises(HTTPException):
+        asyncio.run(coding.publish(store, run))
+    assert not calls
+    assert asyncio.run(coding.publish(store, dict(run, commit="base"))).endswith(
+        "/pull/1"
+    )
+    assert len(calls) == 4 and calls[2][1]["ref"] == "refs/heads/issuepilot/run"
+
+
+def test_sandbox_arguments(monkeypatch):
+    import asyncio
+    from issuepilot import coding
+
+    calls = []
+
+    async def docker(*args, **kwargs):
+        calls.append(args)
+        if args[0] == "info":
+            return 0, "systemd", ""
+        return 1, "", "failure"
+
+    monkeypatch.setattr(coding, "docker", docker)
+    monkeypatch.setenv("ENABLE_SANDBOX", "yes")
+    result = asyncio.run(coding.sandbox({"demo.py": "pass"}, "pytest"))
+    assert result["exit_code"] == 1
+    assert {
+        "--network=none",
+        "--read-only",
+        "--memory=512m",
+        "--cpus=1",
+        "--cap-drop=ALL",
+    } <= set(calls[1])
+    assert calls[-1][0] == "rm"
+
+
+def test_github_quota(monkeypatch):
+    import asyncio, httpx
+    from fastapi import HTTPException
+
+    async def rate_limited(*args, **kwargs):
+        return httpx.Response(403, headers={"Retry-After": "17"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", rate_limited)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(github.request("/user"))
+    assert error.value.status_code == 429
+    assert error.value.headers["Retry-After"] == "17"

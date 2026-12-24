@@ -1,4 +1,41 @@
-# GitHub Issue Agent
+# IssuePilot AI
+
+Explore open GitHub issues, identify relevant code, and review implementation plans. Optional coding runs require separate approval for the plan, generated diff and draft PR. The existing terminal agent and one-time Gmail digest still work independently.
+
+**Development build.** The six phases are implemented to varying depths. Read [verification and limitations](docs/verification.md) before granting repository access. See [deployment and security](docs/deployment.md) for setup.
+
+![IssuePilot dashboard with test data](docs/dashboard.png)
+
+The dashboard screenshot uses example issues from the browser test.
+
+<details><summary>Sign-in screen</summary>
+
+![Sign in to IssuePilot](docs/signin.png)
+</details>
+
+```mermaid
+flowchart LR
+  Browser[React SPA] -->|HTTPS and session cookie| API[FastAPI]
+  API --> GitHub
+  API --> Redis[Usage limits]
+  API --> DB[(PostgreSQL)]
+  DB <--> Worker[Queue worker]
+  Worker -->|Shallow bare fetch| GitHub
+  Worker --> BGE[BGE and FAISS]
+  API --> BGE
+  API --> Planner[LangGraph planner]
+  Planner --> Model[Gemini or Groq]
+  Worker --> Model
+  Worker -->|Filtered files only| Sandbox[Optional isolated Docker runner]
+  API -->|Approved draft only| GitHub
+```
+
+1. Install the GitHub App and choose a repository in the dashboard.
+2. **Analyze page** estimates issue categories, priority and complexity. **Index repository** builds a searchable snapshot asynchronously.
+3. Expand an analyzed issue and choose **Create plan**. Compare proposed changes with the cited source before approval.
+4. Review test output and the diff before publishing any draft. Coding is disabled by default.
+
+## GitHub Issue Agent CLI
 
 A read-only Python 3.10+ CLI and Codex skill. No packages or checkout required.
 
@@ -33,3 +70,33 @@ python3 agent.py owner/repo --issue 123 --email
 Each invocation sends one plain-text report over Gmail SMTP with TLS to the authenticated address. The default email covers up to ten newest matching issues, including source excerpts. Only send content you can share with Gmail. No schedule is enabled. Empty results produce a status email.
 
 Planning reports sort by estimated difficulty. Explicit difficulty labels take precedence. High-risk title terms such as migrations suggest Hard, good first issues and documentation titles suggest Easy, and other issues default to Medium. Review the rationale before picking work. The discovery-only --list mode skips planning and email.
+
+## IssuePilot AI API
+
+Use Python 3.12, PostgreSQL 16 and a GitHub App with metadata, issues and contents read access. Set its user authorization callback to your HTTPS origin followed by `/auth/github/callback`. Copy .env.example to .env, set the App fields and use an absolute path to the PEM file outside this repository. Generate ENCRYPTION_KEY with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Use a random hex database password.
+
+Install requirements.txt, run `alembic upgrade head`, then `uvicorn issuepilot.main:app --no-access-log` behind a same-origin HTTPS proxy that omits query strings from logs. Alternatively use `docker compose run --rm api alembic upgrade head` then `docker compose up -d`. Ensure the container user can read the key. Interactive reference at /docs.
+
+Sign in at /auth/github/login, use /api/me for the install link, then list /api/installations and /api/repositories?installation_id=ID before requesting issues. Use page starting at 1. GitHub issue pages can be short or empty after excluding pull requests. Use comments=true for the first 100 comments and the comments endpoint for subsequent pages. Send Origin and X-CSRF-Token from /api/me for mutations. Sessions expire after at most eight hours. Sign in again on 401, respect Retry-After on 429. Keep the encryption key separate from backups.
+
+### Issue analysis
+
+POST /api/analysis/OWNER/REPO processes one page of ten GitHub results. GET /api/analysis/issues/N and /api/analysis/duplicates/N require repository_id. Use /api/analysis/statistics/OWNER/REPO and /api/analysis/priority/OWNER/REPO for cached results. Refresh after edits. Old snapshots can include closed issues. Scores and priorities are estimates.
+
+PROVIDER=local uses basic title rules. For structured inference choose gemini or groq and supply its model and key. Only enable this with permission to send issue and code data to that provider. Set input and output prices in USD per million tokens for cost estimates. Missing prices produce null. The ONNX loader downloads BGE small English v1.5 on first use. FAISS compares normalized vectors, suggesting pairs at cosine 0.85 or above for human review.
+
+### Indexing
+
+Run `python -m issuepilot.worker` separately for the PostgreSQL job queue. POST /api/repositories/ID/index with optional ref (branch or full commit), poll /api/repositories/ID/jobs, then use /structure, /symbols or /search?q=...&language=python under the repository URL. Related code uses /api/issues/N/related-code?repository_id=ID. Analyze the issue first.
+
+The worker fetches a shallow bare Git snapshot over HTTPS, without checkout or execution. Limits include 100 MB Git pack, 600 text files, 5 MB aggregate and 200 KB per file. Indexing reuses unchanged hashes. Structure includes manifest excerpts. Dependency edges estimate symbol references by name. Search scores combine cosine similarity with a small edge bonus, and indicate relevance only. Treat private source, analyses and embeddings as sensitive database content.
+
+### Planning and review
+
+POST /api/planner/N?repository_id=ID. The seven LangGraph steps store per-node outputs and a run trace in PostgreSQL. GET /api/planner/runs/RUN and /result with the same repository_id. POST to /approve or /reject on that run after reviewing evidence and compatibility. Local plans are templates. Validation checks paths, manifest references and acceptance test coverage. It cannot establish semantic correctness or package compatibility. No code changes occur on plan approval.
+
+### Optional coding worker
+
+Use only on a dedicated isolated worker machine with rootless Docker, cgroup v2 limits, and restricted egress. Never give the API a Docker socket. Build `docker build -t issuepilot-runner:local runner` there and set ENABLE_SANDBOX=yes only for that worker. Leave unset to block tests. Configure a remote model for edits. The worker passes a filtered text snapshot to a networkless ephemeral container via stdin. Never index repositories containing credentials. The runner supports stdlib Python or pytest projects with no extra packages. Formatting and lint must already pass.
+
+POST /api/coding/RUN/start?repository_id=ID&suite=unittest after plan approval. Poll /status and /diff. Cancel discards staged output at the next checkpoint. In-flight operations may finish. Review the exact diff, tests, AI risks and possible CI side effects. POST /approve then separately /create-draft-pr with repository_id. Requires push access and App contents and pull requests write permissions. Only current default branch snapshots qualify. Existing Python and Markdown/reST files only. Changes stay in PostgreSQL until publication. No merge operation. If GitHub fails after branch creation, inspect and clean up that branch manually. Use only for trusted users on reviewed repositories.

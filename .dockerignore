@@ -1,0 +1,9 @@
+**
+!requirements.txt
+!issuepilot/**
+!migrations/**
+!alembic.ini
+!web/**
+web/node_modules
+web/dist
+**/__pycache__
