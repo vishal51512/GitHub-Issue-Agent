@@ -36,7 +36,7 @@ In another terminal run `cd web && node e2e.mjs`. Set CHROMIUM to an existing ex
 
 On commit f7a9cf2 the Python search ranked digest.py first for Gmail reporting, agent.py for pagination and planner.py for model response parsing. The lookups used test queries, not actual open issues.
 
-The complete local suite included 25 Python tests including a local Redis quota check, one Vitest test and a browser smoke script. Six database revisions applied successfully. Compose and the Render schema were validated. Dependency scans found no known advisories in the revised lock files at verification time. These checks do not constitute an independent security review. Hosted CI, deployment hooks, load testing, provider billing and production readiness remain unverified.
+The complete local suite included 25 Python tests including a local Redis quota check, one Vitest test and a browser smoke script. Six database revisions applied successfully. Compose and the Render schema were validated. The Docker image built and served the dashboard and OpenAPI schema as a non-root user in a network-disabled smoke test. Dependency scans found no known advisories in the revised lock files at verification time. These checks do not constitute an independent security review. Hosted CI, deployment hooks, load testing, provider billing and production readiness remain unverified.
 
 ## Manual staging exercise
 
