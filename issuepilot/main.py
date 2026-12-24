@@ -19,7 +19,7 @@ from redis.asyncio import Redis
 from sqlalchemy import delete, text
 
 from . import github as gh
-from . import providers
+from . import inbox, providers
 from . import review as reviews
 from .coding import CodingRun, publish
 from .db import (
@@ -329,6 +329,24 @@ async def repositories(ctx: Ctx, installation_id: int = Query(gt=0), page: Page 
 @app.get("/api/repositories/{repository_id}")
 async def repository(ctx: Ctx, repository_id: int):
     return (await gh.authorize(ctx, repository_id))[1]
+
+
+@app.get("/api/issues/inbox")
+async def issue_inbox(
+    ctx: Ctx,
+    account: int = Query(0, ge=0),
+    page: Page = 1,
+    offset: int = Query(0, ge=0, le=99),
+):
+    return await inbox.batch(ctx, account, page, offset)
+
+
+@app.get("/api/repositories/{repository_id}/inbox")
+async def older_issues(ctx: Ctx, repository_id: int, page: Page):
+    repo, _ = await gh.authorize(ctx, repository_id)
+    group = await inbox.issue_page(ctx, repo, page)
+    await inbox.estimates(ctx, [group])
+    return group
 
 
 @app.get("/api/issues/{issue_number}/related-code")

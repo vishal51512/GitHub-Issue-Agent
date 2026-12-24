@@ -35,6 +35,12 @@ flowchart LR
 3. Expand an analyzed issue and choose **Create plan**. Compare proposed changes with the cited source before approval.
 4. Review test output and the diff before publishing any draft. Sandbox execution and publishing are disabled by default.
 
+## All repositories
+
+Open **Issues** or choose **All repositories** in the header to see open issues across all accessible GitHub App installations. Use **Manage access** to include missing repositories. Search loaded titles, repositories, authors, issue numbers and labels. Priority and type filters use existing analyses. Choose **View repository issues** to analyze a single repository.
+
+The inbox sorts by recent updates and checks up to eight active repositories per batch. The first 50 open GitHub records per repository can include pull requests, which are filtered out. Use **Load older** for subsequent pages and **Show more issues** to expand the visible list. Body previews stop at 4,000 characters. Opening the inbox does not send any content to an AI provider.
+
 ## Personal AI settings
 
 1. Sign in, open **Settings → AI providers → General AI** and select Gemini or Groq. Enter a model ID supported by your account and a key from [Google AI Studio](https://aistudio.google.com/apikey) or [Groq Console](https://console.groq.com/keys). Save the general model to enable AI for issues, planning, PR reviews and coding. The first request checks provider availability.

@@ -1,3 +1,4 @@
+import { Inbox, type Group } from "./Inbox";
 import { Models } from "./Models";
 import { PullRequests, PatchAgent } from "./Review";
 import { createRoot } from "react-dom/client";
@@ -183,6 +184,12 @@ function App() {
     [id, setId] = useState(0),
     [page, setPage] = useState(1),
     [rp, setRp] = useState(1);
+  const go = useNavigate(),
+    path = useLocation().pathname;
+  const tab = menu.findIndex((_, i) => path === "/" + i);
+  const section = tab < 0 ? 0 : tab;
+  const [single, setSingle] = useState(false);
+  const all = section === 2 && !single;
   const install = org || installs.data?.[0]?.id;
   const repos = useGet<Repo[]>(
     install
@@ -191,18 +198,19 @@ function App() {
   );
   const repo = repos.data?.find((r) => r.id === id) || repos.data?.[0];
   const base = repo ? "/api/repositories/" + repo.id : "";
-  const overview = useGet<Overview>(base ? base + "/overview" : "", true);
+  const overview = useGet<Overview>(
+    base && !all ? base + "/overview" : "",
+    true,
+  );
   const issues = useGet<Issue[]>(
-    repo ? "/api/issues/" + repo.full_name + "?per_page=10&page=" + page : "",
+    repo && !all
+      ? "/api/issues/" + repo.full_name + "?per_page=10&page=" + page
+      : "",
   );
   const [q, setQ] = useState(""),
     [priority, setPriority] = useState(""),
     [category, setCategory] = useState(""),
     [selected, select] = useState(0);
-  const go = useNavigate(),
-    path = useLocation().pathname;
-  const tab = menu.findIndex((_, i) => path === "/" + i);
-  const section = tab < 0 ? 0 : tab;
   const task = useMutation({
     mutationFn: async (url: string) =>
       api(url, url === "/api/me" ? "DELETE" : "POST", me.data?.csrf),
@@ -292,6 +300,16 @@ function App() {
     select(0);
     task.reset();
   };
+  const choose = (group: Group) => {
+    setOrg(group.installation);
+    setRp(group.repo_page);
+    setId(group.id);
+    setSingle(true);
+    reset();
+    setQ("");
+    setPriority("");
+    setCategory("");
+  };
   return (
     <div className="shell">
       <aside>
@@ -328,12 +346,22 @@ function App() {
           <FolderGit2 />
           <select
             aria-label="Repository"
-            value={repo?.id || ""}
+            value={all ? "all" : repo?.id || ""}
             onChange={(e) => {
-              setId(+e.target.value);
+              if (e.target.value === "all") {
+                setSingle(false);
+                if (section !== 2) go("/2");
+              } else {
+                if (section === 2) setSingle(true);
+                setId(+e.target.value);
+              }
+              setQ("");
+              setPriority("");
+              setCategory("");
               reset();
             }}
           >
+            <option value="all">All repositories</option>
             {repos.data?.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.full_name}
@@ -348,7 +376,7 @@ function App() {
         <article>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1>{menu[section][0]}</h1>
-            {repo && section < 3 && (
+            {repo && !all && section < 3 && (
               <div className="actions">
                 {action("Index repository", base + "/index", "", true)}
                 {action(
@@ -414,6 +442,34 @@ function App() {
                 )}
               </section>
             </>
+          ) : all ? (
+            <Inbox
+              choose={choose}
+              access={user.install_url}
+              plan={(g, n) => (
+                <B
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "Create a plan for " +
+                          g.name +
+                          " #" +
+                          n +
+                          "? If General AI is configured, your provider receives issue details and code context.",
+                      )
+                    ) {
+                      choose(g);
+                      task.mutate(
+                        "/api/planner/" + n + "?repository_id=" + g.id,
+                      );
+                    }
+                  }}
+                >
+                  Create plan
+                </B>
+              )}
+            />
           ) : !repo ? (
             <section>
               <h2>
@@ -480,7 +536,7 @@ function App() {
                   <div className="bar">
                     <h2>{section === 0 ? "Recent issues" : "Open issues"}</h2>
                     {section === 0 ? (
-                      <NavLink to="/2">
+                      <NavLink to="/2" onClick={() => setSingle(false)}>
                         View all <ChevronRight />
                       </NavLink>
                     ) : (

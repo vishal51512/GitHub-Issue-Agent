@@ -157,6 +157,10 @@ def author(obj):
 async def issues(ctx, repo, page, per_page, comments=False):
     path = f"/repos/{repo.name}/issues"
     rows = await request(path, ctx[2], state="open", page=page, per_page=per_page)
+    return await format_issues(ctx, repo, rows, comments)
+
+
+async def format_issues(ctx, repo, rows, comments=False):
     result = []
     for r in rows:
         if "pull_request" in r or r["state"] != "open":

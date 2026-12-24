@@ -579,3 +579,23 @@ hr {
 .review p {
   margin: 10px 0;
 }
+.inbox .bar,
+.inbox .actions {
+  flex-wrap: wrap;
+}
+.inbox .grow,
+.inbox .actions,
+.inbox button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.inbox .bar + .bar {
+  padding-top: 0;
+  color: #596480;
+  font-size: 14px;
+}
+.inbox small strong {
+  color: #5146bf;
+  font-weight: 550;
+}

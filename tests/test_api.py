@@ -608,3 +608,91 @@ def test_personal_models(client, monkeypatch):
     assert calls[-1][1] == "new"
     assert client.delete(general).status_code == 200
     assert client.get(root).json() == {}
+
+
+def test_inbox(client, monkeypatch):
+    from issuepilot import inbox
+    from issuepilot.db import IssueAnalysis, Session, save
+
+    async def seed():
+        async with Session.begin() as db:
+            await save(
+                db,
+                IssueAnalysis,
+                uid=42,
+                repo=70,
+                key="7",
+                data={"fingerprint": "sample", "estimate": {"priority": "High"}},
+            )
+
+    client.portal.call(seed)
+    old = github.request
+    monkeypatch.setattr(inbox, "BATCH", 2)
+    monkeypatch.setattr(inbox, "PAGE_SIZE", 3)
+
+    async def fake(path, token="", method="GET", body=None, **params):
+        assert token == "restricted"
+        if path == "/user/installations":
+            return {
+                "installations": [
+                    dict(
+                        id=i,
+                        app_id=cfg.app_id,
+                        suspended_at="date" if i == 14 else None,
+                    )
+                    for i in [12, 13, 14]
+                ]
+            }
+        if path == "/user/installations/12/repositories":
+            return dict(
+                repositories=[
+                    dict(id=70, full_name="org/demo"),
+                    dict(id=71, full_name="org/empty", open_issues_count=0),
+                    dict(id=72, full_name="org/unavailable"),
+                    dict(id=73, full_name="org/more"),
+                ]
+            )
+        if path == "/user/installations/13/repositories":
+            return dict(repositories=[dict(id=80, full_name="personal/demo")])
+        if path == "/repos/org/unavailable/issues":
+            raise github.HTTPException(404)
+        if path.endswith("/issues"):
+            assert path in (
+                "/repos/org/demo/issues",
+                "/repos/personal/demo/issues",
+                "/repos/org/more/issues",
+            )
+            assert params["state"] == "open"
+            return [
+                dict(
+                    number=7 if params["page"] == 1 else 6,
+                    title="Fix",
+                    state="open",
+                    labels=[],
+                ),
+                dict(pull_request={}),
+                dict(state="closed"),
+            ]
+        return await old(path, token, method, body, **params)
+
+    monkeypatch.setattr(github, "request", fake)
+    root = "/api/issues/inbox"
+    a = client.get(root).json()
+    assert a["count"] == 3 and a["failed"] == ["org/unavailable"]
+    g = a["groups"][0]
+    assert (
+        g["more"]
+        and len(g["items"]) == 1
+        and g["items"][0]["estimate"]["priority"] == "High"
+    )
+    b = client.get(root, params=a["next"]).json()
+    assert b["groups"][0]["name"] == "org/more"
+    c = client.get(root, params=b["next"]).json()
+    assert c["next"] is None
+    assert c["groups"][0]["name"] == "personal/demo"
+    assert "estimate" not in c["groups"][0]["items"][0]
+    assert (
+        client.get("/api/repositories/70/inbox?page=2").json()["items"][0]["number"]
+        == 6
+    )
+    assert client.get("/api/repositories/71/inbox?page=2").status_code == 404

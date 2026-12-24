@@ -121,6 +121,45 @@ try {
       return route.fulfill({ json: { ok: true } });
     }
     if (!active) return route.fulfill({ status: 401, json: {} });
+    if (path === "/api/issues/inbox") {
+      const second = new URL(route.request().url()).searchParams.has("account");
+      const group = second
+        ? {
+            id: 2,
+            name: "team/server",
+            installation: 3,
+            repo_page: 1,
+            items: [{ ...issues[0], title: "Server error" }],
+            more: false,
+          }
+        : {
+            id: 1,
+            name: "example/workspace",
+            installation: 2,
+            repo_page: 1,
+            items: issues.map((i) => ({
+              ...i,
+              estimate: analyses[i.number].estimate,
+            })),
+            more: true,
+          };
+      return route.fulfill({
+        json: {
+          groups: [group],
+          count: 1,
+          failed: [],
+          next: second ? null : { account: 1 },
+        },
+      });
+    }
+    if (path === "/api/repositories/1/inbox")
+      return route.fulfill({
+        json: {
+          id: 1,
+          items: [{ ...issues[0], title: "Older bug", number: 77 }],
+          more: false,
+        },
+      });
     return route.fulfill({
       json: path.includes("/issues/") ? issues : responses[path] || {},
     });
@@ -133,6 +172,27 @@ try {
   await page.getByText(issues[0].title, { exact: false }).waitFor();
   await page.screenshot({ path: "../docs/dashboard.png" });
   await page.getByText("View all").click();
+  await page.getByText("team/server #154").waitFor();
+  assert.equal(
+    await page.getByLabel("Repository", { exact: true }).inputValue(),
+    "all",
+  );
+  assert.equal(await page.locator(".row").count(), 6);
+  await page.getByText("Load older", { exact: false }).click();
+  await page.getByText("Older bug", { exact: false }).waitFor();
+  await page.getByPlaceholder("Search all issues").fill("team/server");
+  await page.locator(".row button").first().click();
+  assert.equal(await page.getByText("Create plan").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.getByPlaceholder("Search all issues").fill("timeout");
+  await page.locator(".row button").first().click();
+  await page.getByText("Create plan").waitFor();
+  await page.getByText("View repository issues").click();
   await page.getByPlaceholder("Search this page").fill("timeout");
   assert.equal(await page.locator(".row").count(), 1);
   await page.locator(".row button").first().click();
