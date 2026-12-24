@@ -54,7 +54,43 @@ try {
     language: "TypeScript",
     default_branch: "main",
   };
+  const commit = "a".repeat(40);
   const responses = {
+    "/api/repositories/1/pulls": [
+      {
+        number: 2,
+        title: "Handle empty input",
+        author: "demo",
+        head: "fix",
+        base: "main",
+        url: "https://github.com/example/workspace/pull/2",
+      },
+    ],
+    "/api/repositories/1/pulls/2/review": {
+      commit,
+      summary: "Checked one line",
+      tests: ["Run tests"],
+      changed: 1,
+      files: [
+        { path: "app.py", added: 1, removed: 0, scanned: 1, editable: true },
+      ],
+      findings: [
+        {
+          path: "app.py",
+          line: 2,
+          severity: "Medium",
+          message: "None comparison",
+          suggestion: "Use is None.",
+        },
+      ],
+    },
+    "/api/repositories/1/coding/sources": { commit, paths: ["app.py"] },
+    "/api/repositories/1/coding/patch": {
+      commit,
+      summary: "Updated",
+      tests: [],
+      diff: "+if x is None:",
+    },
     "/api/me": { login: "demo", csrf: "example" },
     "/api/installations": [{ id: 2, owner: "example" }],
     "/api/repositories": [repo],
@@ -94,6 +130,23 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  await page.getByRole("link", { name: "Pull requests" }).click();
+  await page.getByText("Review changes").click();
+  await page.getByText("app.py:2").waitFor();
+  await page.getByText("Draft fix").click();
+  const req = page.waitForRequest((r) => r.url().includes("/coding/patch"));
+  await page.getByText("Generate patch").click();
+  assert.equal((await req).postDataJSON().pull, 2);
+  await page.getByText("Download patch").waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.getByRole("link", { name: "Coding agent" }).click();
+  await page.getByPlaceholder("Search by path").fill("app.py");
+  await page.getByText("Generate patch").click();
+  await page.getByText("Download patch").waitFor();
   assert.deepEqual(errors, []);
   console.log("Browser smoke test passed");
 } finally {

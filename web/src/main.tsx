@@ -1,3 +1,4 @@
+import { PullRequests, PatchAgent } from "./Review";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import {
@@ -27,6 +28,7 @@ import {
   Search,
   RefreshCw,
   GitBranch,
+  GitPullRequest,
   Check,
   MessageSquare,
   ChevronRight,
@@ -70,6 +72,7 @@ type Plan = Run & {
   };
 };
 type Overview = {
+  coding_enabled: boolean;
   tokens: number;
   usd: number | null;
   open: number;
@@ -117,6 +120,7 @@ const menu = [
   ["Planner", Workflow],
   ["Coding agent", Terminal],
   ["Settings", Settings],
+  ["Pull requests", GitPullRequest],
 ] as const;
 function Brand() {
   return (
@@ -145,11 +149,15 @@ function Login({ preview = false } = {}) {
         </p>
         <B asChild>
           <a href={preview ? "/dashboard-preview.png" : "/auth/github/login"}>
-            {preview ? "Preview dashboard" : "Continue with GitHub"} <ArrowRight />
+            {preview ? "Preview dashboard" : "Continue with GitHub"}{" "}
+            <ArrowRight />
           </a>
         </B>
         <div className="safe">
-          <ShieldCheck /> {preview ? "Sample data · GitHub sign-in awaits API setup." : "You choose which repositories to connect."}
+          <ShieldCheck />{" "}
+          {preview
+            ? "Sample data · GitHub sign-in awaits API setup."
+            : "You choose which repositories to connect."}
         </div>
       </div>
       <div className="sky" aria-hidden="true">
@@ -289,16 +297,19 @@ function App() {
         <Brand />
         <p className="eyebrow">WORKSPACE</p>
         <nav>
-          {menu.map(([label, Icon], i) => (
-            <NavLink
-              className={section === i ? "active" : ""}
-              key={label}
-              to={"/" + i}
-            >
-              <Icon />
-              {label}
-            </NavLink>
-          ))}
+          {[0, 1, 2, 6, 3, 4, 5].map((i) => {
+            const [label, Icon] = menu[i];
+            return (
+              <NavLink
+                className={section === i ? "active" : ""}
+                key={label}
+                to={"/" + i}
+              >
+                <Icon />
+                {label}
+              </NavLink>
+            );
+          })}
         </nav>
         <footer>
           <i>{user.login[0].toUpperCase()}</i>
@@ -673,7 +684,16 @@ function App() {
                             )}
                           </>
                         )}
+                        {p.status === "approved" && !o.coding_enabled && (
+                          <NavLink
+                            to="/4"
+                            state={{ instruction: p.result.issue_summary }}
+                          >
+                            Draft patch
+                          </NavLink>
+                        )}
                         {p.status === "approved" &&
+                          o.coding_enabled &&
                           !o.runs.some((r) => r.id === p.id) &&
                           action(
                             "Start coding",
@@ -684,60 +704,64 @@ function App() {
                     </section>
                   ))
                 ))}
+              {section === 6 && (
+                <PullRequests key={base} base={base} csrf={user.csrf} />
+              )}
+              {section === 4 && (
+                <PatchAgent key={base} base={base} csrf={user.csrf} />
+              )}
               {section === 4 &&
-                (!o?.runs.length ? (
-                  <section>No runs yet. Start from an approved plan.</section>
-                ) : (
-                  o.runs.map((r) => {
-                    const url = "/api/coding/" + r.id + "/";
-                    return (
-                      <section key={r.id}>
-                        <h2>
-                          Issue #{r.number} · {r.status}
-                        </h2>
-                        <p>{r.trace.map((t) => t.node).join(" → ")}</p>
-                        {r.report && (
-                          <>
-                            <p>{r.report.summary}</p>
-                            <pre>{r.report.diff}</pre>
-                            <p>
-                              {r.report.security} {r.report.risks.join(" ")}
-                            </p>
-                          </>
-                        )}
-                        {r.tests && (
-                          <pre>
-                            Exit {r.tests.exit_code}
-                            {"\n"}
-                            {r.tests.stdout}
-                            {r.tests.stderr}
-                          </pre>
-                        )}
-                        <div className="actions">
-                          {r.status === "review" &&
-                            action("Approve diff", url + "approve" + query)}
-                          {r.status === "approved" &&
-                            action(
-                              "Create draft PR",
-                              url + "create-draft-pr" + query,
-                              "Publish this reviewed diff to GitHub?",
-                            )}
-                          {r.url ? (
-                            <a href={r.url}>Open draft PR</a>
-                          ) : (
-                            r.status !== "cancelled" &&
-                            action(
-                              "Cancel",
-                              url + "cancel" + query,
-                              "Discard staged changes?",
-                              true,
-                            )
+                (!o?.runs.length
+                  ? null
+                  : o.runs.map((r) => {
+                      const url = "/api/coding/" + r.id + "/";
+                      return (
+                        <section key={r.id}>
+                          <h2>
+                            Issue #{r.number} · {r.status}
+                          </h2>
+                          <p>{r.trace.map((t) => t.node).join(" → ")}</p>
+                          {r.report && (
+                            <>
+                              <p>{r.report.summary}</p>
+                              <pre>{r.report.diff}</pre>
+                              <p>
+                                {r.report.security} {r.report.risks.join(" ")}
+                              </p>
+                            </>
                           )}
-                        </div>
-                      </section>
-                    );
-                  })
-                ))}
+                          {r.tests && (
+                            <pre>
+                              Exit {r.tests.exit_code}
+                              {"\n"}
+                              {r.tests.stdout}
+                              {r.tests.stderr}
+                            </pre>
+                          )}
+                          <div className="actions">
+                            {r.status === "review" &&
+                              action("Approve diff", url + "approve" + query)}
+                            {r.status === "approved" &&
+                              action(
+                                "Create draft PR",
+                                url + "create-draft-pr" + query,
+                                "Publish this reviewed diff to GitHub?",
+                              )}
+                            {r.url ? (
+                              <a href={r.url}>Open draft PR</a>
+                            ) : (
+                              r.status !== "cancelled" &&
+                              action(
+                                "Cancel",
+                                url + "cancel" + query,
+                                "Discard staged changes?",
+                                true,
+                              )
+                            )}
+                          </div>
+                        </section>
+                      );
+                    }))}
             </>
           )}
         </article>
@@ -748,7 +772,11 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={qc}>
     <HashRouter>
-      {import.meta.env.VITE_PREVIEW_ONLY === "true" ? <Login preview /> : <App />}
+      {import.meta.env.VITE_PREVIEW_ONLY === "true" ? (
+        <Login preview />
+      ) : (
+        <App />
+      )}
     </HashRouter>
   </QueryClientProvider>,
 );

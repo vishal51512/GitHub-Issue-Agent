@@ -281,7 +281,9 @@ def test_provider(provider, monkeypatch):
 def test_publication_contract(monkeypatch):
     import asyncio
     from types import SimpleNamespace
+
     from fastapi import HTTPException
+
     from issuepilot import coding
 
     store = SimpleNamespace(
@@ -320,6 +322,7 @@ def test_publication_contract(monkeypatch):
 
 def test_sandbox_arguments(monkeypatch):
     import asyncio
+
     from issuepilot import coding
 
     calls = []
@@ -345,7 +348,9 @@ def test_sandbox_arguments(monkeypatch):
 
 
 def test_github_quota(monkeypatch):
-    import asyncio, httpx
+    import asyncio
+
+    import httpx
     from fastapi import HTTPException
 
     async def rate_limited(*args, **kwargs):
@@ -361,7 +366,9 @@ def test_github_quota(monkeypatch):
 def test_redis_quota(client, monkeypatch):
     import os
     import time
+
     from redis.asyncio import Redis
+
     from issuepilot import main
 
     url = os.getenv("TEST_REDIS_URL")
@@ -387,3 +394,129 @@ def test_unconfigured_github(client, monkeypatch):
     assert client.get("/api/health").json() == {"status": "ok", "github_ready": False}
     assert client.get("/auth/github/login").status_code == 503
     assert client.get("/api/me").status_code == 503
+
+
+def test_review_and_patch(client, monkeypatch, tmp_path):
+    import base64
+    import subprocess
+
+    from issuepilot import review
+
+    old = github.request
+    sha = "a" * 40
+    pr = dict(
+        number=8,
+        title="Fix",
+        state="open",
+        draft=False,
+        changed_files=2,
+        html_url="https://github.com/org/demo/pull/8",
+        head=dict(sha=sha, ref="fix"),
+        base=dict(sha="b" * 40, ref="main"),
+    )
+    source = b"def check(x):\n    if x == None:  \n        return True"
+
+    async def fake(path, token="", method="GET", body=None, **params):
+        assert method == "GET"
+        if path.endswith("/pulls"):
+            assert params["state"] == "open"
+            return [pr]
+        if path.endswith("/pulls/8"):
+            return pr
+        if path.endswith("/pulls/8/files"):
+            return [
+                dict(
+                    filename="app.py",
+                    status="modified",
+                    additions=1,
+                    deletions=1,
+                    patch="@@ -1,3 +1,3 @@\n def check(x):\n-    breakpoint()\n+    if x == None:  \n         return True",
+                ),
+                dict(
+                    filename="secrets.py",
+                    status="added",
+                    additions=1,
+                    deletions=0,
+                    patch="@@ -0,0 +1 @@\n+breakpoint()",
+                ),
+            ]
+        if path.endswith("/commits/main"):
+            return dict(sha=sha)
+        if path.endswith("/git/trees/" + sha):
+            return dict(
+                tree=[
+                    dict(path=p, type="blob", mode=m, size=32, sha="blob")
+                    for p, m in [
+                        ("app.py", "100644"),
+                        ("secrets.py", "100644"),
+                        ("link.py", "120000"),
+                    ]
+                ]
+            )
+        if path.endswith("/git/blobs/blob"):
+            return dict(content=base64.b64encode(source).decode())
+        return await old(path, token, method, body, **params)
+
+    monkeypatch.setattr(github, "request", fake)
+    base = "/api/repositories/70"
+    assert client.get("/api/repositories/71/pulls").status_code == 404
+    assert client.get(base + "/pulls").json()[0]["number"] == 8
+    url = base + "/pulls/8/review"
+    report = client.post(url).json()
+    assert report["partial"]
+    assert [(f["severity"], f["line"]) for f in report["findings"]] == [
+        ("Medium", 2),
+        ("Low", 2),
+    ]
+
+    async def model(schema, task, data, usage):
+        if schema is review.Proposal:
+            return schema(source="pass", summary="Test", tests=[])
+        assert len(data) == 1
+        return schema(
+            summary="ok",
+            tests=[],
+            findings=[
+                dict(
+                    path="app.py",
+                    line=i,
+                    severity="Low",
+                    message="note",
+                    suggestion="fix",
+                )
+                for i in (2, 9)
+            ],
+        )
+
+    monkeypatch.setattr(review, "generate", model)
+    assert len(client.post(url + "?ai=true").json()["findings"]) == 3
+    assert client.get(base + "/coding/sources").json()["paths"] == ["app.py"]
+    patch = base + "/coding/patch"
+    data = dict(path="app.py", commit=sha, pull=8)
+    diff = client.post(patch, json=data).json()["diff"]
+    assert "+    if x is None:" in diff
+    (tmp_path / "app.py").write_bytes(source)
+    subprocess.run(
+        ["git", "apply", "--check", "-"], input=diff.encode(), cwd=tmp_path, check=True
+    )
+    assert (
+        "+pass"
+        in client.post(
+            patch, json=dict(data, mode="ai", instruction="simplify")
+        ).json()["diff"]
+    )
+    assert client.post(patch, json=dict(data, path="../app.py")).status_code == 422
+    assert (
+        client.post(patch, json=dict(data, mode="replace", before="x")).status_code
+        == 422
+    )
+    assert (
+        "+        return False"
+        in client.post(
+            patch, json=dict(data, mode="replace", before="True", after="False")
+        ).json()["diff"]
+    )
+    pr["head"]["sha"] = "c" * 40
+    assert client.post(patch, json=data).status_code == 409
+    pr["state"] = "closed"
+    assert client.post(url).status_code == 409

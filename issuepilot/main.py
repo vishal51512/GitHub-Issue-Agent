@@ -19,6 +19,7 @@ from redis.asyncio import Redis
 from sqlalchemy import delete, text
 
 from . import github as gh
+from . import review as reviews
 from .coding import CodingRun, publish
 from .db import (
     AnalysisRun,
@@ -587,9 +588,42 @@ async def overview(ctx: Ctx, id: int):
         duplicates=await s.all(DuplicateCandidate),
         history=history[:20],
         plans=sorted(plans.values(), key=lambda p: -p["trace"][-1]["at"]),
+        coding_enabled=os.getenv("ENABLE_CODING") == "yes",
         runs=[{k: v for k, v in r.items() if k != "files"} for r in codes.values()],
         jobs=sorted((await s.all(IndexingJob)).values(), key=lambda j: -j["at"])[:20],
     )
+
+
+@app.get("/api/repositories/{id}/pulls")
+async def list_pulls(ctx: Ctx, id: int, page: Page = 1):
+    return await reviews.pulls(await store_for(ctx, id), page)
+
+
+@app.post("/api/repositories/{id}/pulls/{number}/review")
+async def review_pull(
+    ctx: Ctx, id: int, number: int = Path(gt=0), page: Page = 1, ai: bool = False
+):
+    return await reviews.review(await store_for(ctx, id), number, page, ai)
+
+
+@app.get("/api/repositories/{id}/coding/sources")
+async def coding_sources(ctx: Ctx, id: int, pull: int | None = Query(None, gt=0)):
+    repo, meta = await gh.authorize(ctx, id)
+    store = Store(ctx, repo)
+    sha = await reviews.snapshot(store, meta["default_branch"], pull)
+    paths, truncated = await reviews.sources(store, sha)
+    return dict(
+        commit=sha,
+        paths=sorted(paths),
+        truncated=truncated,
+        provider=reviews.provider(),
+    )
+
+
+@app.post("/api/repositories/{id}/coding/patch")
+async def coding_patch(ctx: Ctx, id: int, task: reviews.Draft):
+    repo, meta = await gh.authorize(ctx, id)
+    return await reviews.draft_patch(Store(ctx, repo), meta["default_branch"], task)
 
 
 if os.path.isdir("web/dist"):

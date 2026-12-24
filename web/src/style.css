@@ -528,3 +528,54 @@ hr {
     gap: 8px;
   }
 }
+.review {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.review fieldset,
+.review label {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 16px 0;
+}
+.review input,
+.review select,
+.review textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #ccd3e2;
+  border-radius: 8px;
+  padding: 10px;
+  background: white;
+}
+.review textarea {
+  min-height: 110px;
+  font: 14px monospace;
+}
+.review h2,
+.review h3,
+.review summary {
+  margin: 18px 0;
+  font-weight: 650;
+}
+.review article {
+  padding: 16px 0;
+  border-top: 1px solid #e4e8ef;
+}
+.review summary {
+  cursor: pointer;
+}
+.review .High {
+  color: #b12323;
+}
+.review .Medium {
+  color: #9b5003;
+}
+.review .Low {
+  color: #415abb;
+}
+.review p {
+  margin: 10px 0;
+}
