@@ -42,3 +42,9 @@ def test_access(client):
     assert "restricted" not in client.get("/api/me").text
     assert client.post("/auth/logout").status_code==200
     assert client.get("/api/me").status_code==401
+
+def test_analysis(client):
+    url="/api/analysis/org/demo"
+    assert client.post(url).json()["total"]==1
+    assert client.post(url).json()["changed"]==0
+    assert client.get("/api/analysis/issues/7?repository_id=70").json()["estimate"]["category"]=="Bug"

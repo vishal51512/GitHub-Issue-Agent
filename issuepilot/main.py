@@ -127,3 +127,38 @@ async def issues(ctx:Ctx,owner:Name,repo:Name,page:Page=1,per_page:int=Query(20,
 async def comments(ctx:Ctx,repo_id:int,number:int,page:Page=1):
     record,_=await gh.authorize(ctx,repo_id)
     return await gh.discussion(ctx,record,number,page)
+
+from .db import Store,IssueAnalysis,DuplicateCandidate
+from .intelligence import analyze
+
+async def store_for(ctx,key):
+    return Store(ctx,(await gh.authorize(ctx,key))[0])
+
+async def required(store,model,key):
+    item=await store.get(model,key)
+    if not item:raise HTTPException(404,"Run the prerequisite step first")
+    return item
+
+@app.post("/api/analysis/{owner}/{repo}")
+async def analyze_page(ctx:Ctx,owner:Name,repo:Name,page:Page=1):
+    s=await store_for(ctx,owner+"/"+repo)
+    return await analyze(s,await gh.issues(ctx,s.repo,page,10))
+
+@app.get("/api/analysis/issues/{issue_number}")
+async def analysis(ctx:Ctx,issue_number:int,repository_id:int):
+    return await required(await store_for(ctx,repository_id),IssueAnalysis,issue_number)
+
+@app.get("/api/analysis/duplicates/{issue_number}")
+async def duplicates(ctx:Ctx,issue_number:int,repository_id:int):
+    return await required(await store_for(ctx,repository_id),DuplicateCandidate,issue_number)
+
+@app.get("/api/analysis/priority/{owner}/{repo}")
+async def priorities(ctx:Ctx,owner:Name,repo:Name):
+    rows=await (await store_for(ctx,owner+"/"+repo)).all(IssueAnalysis)
+    return sorted(rows.values(),key=lambda r:["Critical","High","Medium","Low"].index(r["estimate"]["priority"]))
+
+@app.get("/api/analysis/statistics/{owner}/{repo}")
+async def statistics(ctx:Ctx,owner:Name,repo:Name):
+    from collections import Counter
+    rows=await priorities(ctx,owner,repo)
+    return {k:Counter(r["estimate"][k] for r in rows) for k in ("category","priority","complexity")}

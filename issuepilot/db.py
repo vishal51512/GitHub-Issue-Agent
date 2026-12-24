@@ -65,3 +65,37 @@ class Repository(Base):
 async def save(db, model, **values):
     stmt=insert(model).values(**values)
     await db.execute(stmt.on_conflict_do_update(index_elements=list(model.__table__.primary_key), set_=values))
+
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import select
+
+class Artifact(Base):
+    __abstract__=True
+    uid:Mapped[int]=tenant()
+    repo:Mapped[int]=mapped_column(primary_key=True)
+    key:Mapped[str]=mapped_column(primary_key=True)
+    data:Mapped[dict]=mapped_column(JSONB)
+
+class IssueAnalysis(Artifact):__tablename__="issue_analysis"
+class IssueEmbedding(Artifact):__tablename__="issue_embeddings"
+class DuplicateCandidate(Artifact):__tablename__="duplicates"
+class AnalysisRun(Artifact):__tablename__="analysis_runs"
+
+class Store:
+    def __init__(self,ctx,repo):
+        self.db,self.uid,self.token=ctx
+        self.repo=repo
+
+    def query(self,model):
+        return select(model).where(model.uid==self.uid,model.repo==self.repo.id)
+
+    async def all(self,model):
+        rows=await self.db.scalars(self.query(model))
+        return {r.key:r.data for r in rows}
+
+    async def get(self,model,key):
+        row=await self.db.get(model,(self.uid,self.repo.id,str(key)),populate_existing=True)
+        return row.data if row else None
+
+    async def put(self,model,key,data):
+        await save(self.db,model,uid=self.uid,repo=self.repo.id,key=str(key),data=data)

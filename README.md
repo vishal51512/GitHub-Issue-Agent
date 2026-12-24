@@ -41,3 +41,9 @@ Use Python 3.12, PostgreSQL 16 and a GitHub App with metadata, issues and conten
 Install requirements.txt, run `alembic upgrade head`, then `uvicorn issuepilot.main:app --no-access-log` behind a same-origin HTTPS proxy that omits query strings from logs. Alternatively use `docker compose run --rm api alembic upgrade head` then `docker compose up -d`. Ensure the container user can read the key. Interactive reference at /docs.
 
 Sign in at /auth/github/login, use /api/me for the install link, then list /api/installations and /api/repositories?installation_id=ID before requesting issues. Use page starting at 1. GitHub issue pages can be short or empty after excluding pull requests. Use comments=true for the first 100 comments and the comments endpoint for subsequent pages. Send Origin and X-CSRF-Token from /api/me for mutations. Sessions expire after at most eight hours. Sign in again on 401, respect Retry-After on 429. Keep the encryption key separate from backups.
+
+### Issue analysis
+
+POST /api/analysis/OWNER/REPO processes one page of ten GitHub results. GET /api/analysis/issues/N and /api/analysis/duplicates/N require repository_id. Use /api/analysis/statistics/OWNER/REPO and /api/analysis/priority/OWNER/REPO for cached results. Refresh after edits. Old snapshots can include closed issues. Scores and priorities are estimates.
+
+PROVIDER=local uses basic title rules. For structured inference choose gemini or groq and supply its model and key. Only enable this with permission to send issue and code data to that provider. Set input and output prices in USD per million tokens for cost estimates. Missing prices produce null. FastEmbed downloads BGE small English v1.5 on first use. FAISS compares normalized vectors, suggesting pairs at cosine 0.85 or above for human review.
