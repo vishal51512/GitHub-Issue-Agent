@@ -221,3 +221,48 @@ async def transition(s,model,key,expected,status):
 @app.post("/api/planner/runs/{run_id}/{decision}")
 async def decide(ctx:Ctx,run_id:str,repository_id:int,decision:str=Path(pattern="^(approve|reject)$")):
     return await transition(await store_for(ctx,repository_id),PlanRun,run_id,["pending"],{"approve":"approved","reject":"rejected"}[decision])
+
+from .coding import CodingRun,publish
+from .db import Checkpoint
+from typing import Literal
+
+@app.post("/api/coding/{run_id}/start")
+async def start_code(ctx:Ctx,run_id:str,repository_id:int,suite:Literal["pytest","unittest"]="unittest"):
+    s=await store_for(ctx,repository_id)
+    row=await s.db.scalar(s.query(PlanRun).where(PlanRun.key==run_id).with_for_update())
+    if not row or row.data["status"]!="approved" or await s.get(CodingRun,run_id):raise HTTPException(409,"A fresh approved plan is required")
+    p=row.data
+    item=await required(s,IssueAnalysis,p["number"])
+    if item["fingerprint"]!=p["fingerprint"]:raise HTTPException(409,"Issue changed")
+    run=dict(id=run_id,commit=p["commit"],number=p["number"],status="queued",suite=suite,trace=[dict(node="queued",at=time.time())])
+    await s.put(CodingRun,run_id,run)
+    await enqueue(s,"coding",key=run_id)
+    return run
+
+@app.get("/api/coding/{run_id}/status")
+async def code_status(ctx:Ctx,run_id:str,repository_id:int):
+    run=await required(await store_for(ctx,repository_id),CodingRun,run_id)
+    return {k:v for k,v in run.items() if k!="files"}
+
+@app.get("/api/coding/{run_id}/diff")
+async def code_diff(ctx:Ctx,run_id:str,repository_id:int):
+    return (await code_status(ctx,run_id,repository_id)).get("report",{})
+
+@app.post("/api/coding/{run_id}/cancel")
+async def cancel(ctx:Ctx,run_id:str,repository_id:int):
+    s=await store_for(ctx,repository_id)
+    prior=await transition(s,CodingRun,run_id,["queued","running","review","approved","failed"],"cancelled")
+    await s.put(CodingRun,run_id,dict(id=run_id,status="cancelled",trace=prior["trace"]))
+    return {"status":"cancelled"}
+
+@app.post("/api/coding/{run_id}/approve")
+async def approve(ctx:Ctx,run_id:str,repository_id:int):
+    return await transition(await store_for(ctx,repository_id),CodingRun,run_id,["review"],"approved")
+
+@app.post("/api/coding/{run_id}/create-draft-pr")
+async def draft(ctx:Ctx,run_id:str,repository_id:int):
+    s=await store_for(ctx,repository_id)
+    run=await transition(s,CodingRun,run_id,["approved"],"publishing")
+    url=await publish(s,run)
+    await s.put(CodingRun,run_id,dict(run,status="published",url=url))
+    return {"url":url}

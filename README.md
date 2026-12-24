@@ -57,3 +57,9 @@ The worker fetches a shallow bare Git snapshot over HTTPS, without checkout or e
 ### Planning and review
 
 POST /api/planner/N?repository_id=ID. The seven LangGraph steps store per-node outputs and a run trace in PostgreSQL. GET /api/planner/runs/RUN and /result with the same repository_id. POST to /approve or /reject on that run after reviewing evidence and compatibility. Local plans are templates. Validation checks paths, manifest references and acceptance test coverage. It cannot establish semantic correctness or package compatibility. No code changes occur on plan approval.
+
+### Optional coding worker
+
+Use only on a dedicated isolated worker machine with rootless Docker, cgroup v2 limits, and restricted egress. Never give the API a Docker socket. Build `docker build -t issuepilot-runner:local runner` there and set ENABLE_SANDBOX=yes only for that worker. Leave unset to block tests. Configure a remote model for edits. The worker passes a filtered text snapshot to a networkless ephemeral container via stdin. Never index repositories containing credentials. The runner supports stdlib Python or pytest projects with no extra packages. Formatting and lint must already pass.
+
+POST /api/coding/RUN/start?repository_id=ID&suite=unittest after plan approval. Poll /status and /diff. Cancel discards staged output at the next checkpoint. In-flight operations may finish. Review the exact diff, tests, AI risks and possible CI side effects. POST /approve then separately /create-draft-pr with repository_id. Requires push access and App contents and pull requests write permissions. Only current default branch snapshots qualify. Existing Python and Markdown/reST files only. Changes stay in PostgreSQL until publication. No merge operation. If GitHub fails after branch creation, inspect and clean up that branch manually. Use only for trusted users on reviewed repositories.

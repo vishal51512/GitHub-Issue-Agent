@@ -109,3 +109,5 @@ class IndexingJob(Artifact):__tablename__="index_jobs"
 
 class PlanRun(Artifact):__tablename__="plan_runs"
 class Checkpoint(Artifact):__tablename__="checkpoints"
+
+class CodingRun(Artifact):__tablename__="coding_runs"

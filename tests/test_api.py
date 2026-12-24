@@ -66,3 +66,25 @@ def test_index(client,monkeypatch):
     prefix="/api/planner/runs/"+run["id"]
     assert client.post(prefix+"/approve?repository_id=70").json()["status"]=="approved"
     assert client.post(prefix+"/reject?repository_id=70").status_code==409
+    from issuepilot import coding
+    async def generate(*args):
+        return coding.Edits(files={"login.py":"def login():\n    return True\n"},summary="test",risks=[])
+    async def sandbox(files,suite):return dict(exit_code=0)
+    monkeypatch.setattr(coding,"generate",generate)
+    monkeypatch.setattr(coding,"sandbox",sandbox)
+    def action(a):return client.post("/api/coding/"+run["id"]+"/"+a+"?repository_id=70")
+    assert action("start").status_code==200
+    assert action("approve").status_code==409
+    assert client.portal.call(worker.work)
+    assert action("create-draft-pr").status_code==409
+    assert action("approve").json()["report"]["added"]==1
+    assert action("cancel").status_code==200
+    assert action("create-draft-pr").status_code==409
+
+def test_execution_guards(monkeypatch):
+    import asyncio
+    from issuepilot import coding
+    for path in ["../x.py",".github/workflows/a.py","hook.sh","/file.py","a/.git/b.py"]:
+        with pytest.raises(ValueError):coding.validate({path:"original"},{path:"new"},[path])
+    monkeypatch.delenv("ENABLE_SANDBOX",raising=False)
+    with pytest.raises(RuntimeError):asyncio.run(coding.sandbox({},"unittest"))

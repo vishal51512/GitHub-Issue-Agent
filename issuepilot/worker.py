@@ -4,6 +4,7 @@ from sqlalchemy import select
 from .db import Session,GitHubAccount,cipher,IndexingJob,Store
 from .github import authorize
 from .index import index_repo
+from .coding import execute,CodingRun
 
 async def enqueue(store,kind,**args):
     job=dict(id=str(uuid.uuid4()),kind=kind,status="queued",at=time.time(),args=args)
@@ -22,12 +23,16 @@ async def work():
             ctx=db,row.uid,cipher.decrypt(account.token).decode()
             repo,_=await authorize(ctx,row.repo)
             store=Store(ctx,repo)
-            result=await index_repo(store,**row.data["args"])
+            handler=index_repo if row.data["kind"]=="index" else execute
+            result=await handler(store,**row.data["args"])
             status=dict(status="complete",result=result)
     except Exception as e:
         status=dict(status="failed",error=type(e).__name__)
     async with Session.begin() as db:
         current=await db.get(IndexingJob,(row.uid,row.repo,row.key))
+        if row.data["kind"]=="coding" and status["status"]=="failed":
+            run=await db.get(CodingRun,(row.uid,row.repo,row.data["args"]["key"]),with_for_update=True)
+            if run and run.data["status"]!="cancelled":run.data=dict(run.data,**status)
         if current:current.data=dict(current.data,**status,finished=time.time())
     return True
 
