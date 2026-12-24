@@ -10,16 +10,25 @@ services:
       test: ["CMD", "pg_isready", "-U", "pilot"]
       interval: 5s
       retries: 12
-  api:
+  redis:
+    image: redis:7-alpine
+  api: &api
     build: .
     env_file: .env
     environment:
+      REDIS_URL: redis://redis:6379
       DATABASE_URL: postgresql+asyncpg://pilot:${POSTGRES_PASSWORD}@db/pilot
       PRIVATE_KEY_FILE: /run/secrets/app.pem
     volumes: ["${PRIVATE_KEY_FILE}:/run/secrets/app.pem:ro"]
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
+      redis:
+        condition: service_started
       db:
         condition: service_healthy
+  worker:
+    <<: *api
+    command: python -m issuepilot.worker
+    ports: []
 volumes:
   data:

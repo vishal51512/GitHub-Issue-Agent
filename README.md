@@ -1,4 +1,41 @@
-# GitHub Issue Agent
+# IssuePilot AI
+
+Explore open GitHub issues, identify relevant code, and review implementation plans. Optional coding runs require separate approval for the plan, generated diff and draft PR. The existing terminal agent and one-time Gmail digest still work independently.
+
+**Development build.** The six phases are implemented to varying depths. Read [verification and limitations](docs/verification.md) before granting repository access. See [deployment and security](docs/deployment.md) for setup.
+
+![IssuePilot dashboard with test data](docs/dashboard.png)
+
+The dashboard screenshot uses example issues from the browser test.
+
+<details><summary>Sign-in screen</summary>
+
+![Sign in to IssuePilot](docs/signin.png)
+</details>
+
+```mermaid
+flowchart LR
+  Browser[React SPA] -->|HTTPS and session cookie| API[FastAPI]
+  API --> GitHub
+  API --> Redis[Usage limits]
+  API --> DB[(PostgreSQL)]
+  DB <--> Worker[Queue worker]
+  Worker -->|Shallow bare fetch| GitHub
+  Worker --> BGE[BGE and FAISS]
+  API --> BGE
+  API --> Planner[LangGraph planner]
+  Planner --> Model[Gemini or Groq]
+  Worker --> Model
+  Worker -->|Filtered files only| Sandbox[Optional isolated Docker runner]
+  API -->|Approved draft only| GitHub
+```
+
+1. Install the GitHub App and choose a repository in the dashboard.
+2. **Analyze page** estimates issue categories, priority and complexity. **Index repository** builds a searchable snapshot asynchronously.
+3. Expand an analyzed issue and choose **Create plan**. Compare proposed changes with the cited source before approval.
+4. Review test output and the diff before publishing any draft. Coding is disabled by default.
+
+## GitHub Issue Agent CLI
 
 A read-only Python 3.10+ CLI and Codex skill. No packages or checkout required.
 
@@ -46,7 +83,7 @@ Sign in at /auth/github/login, use /api/me for the install link, then list /api/
 
 POST /api/analysis/OWNER/REPO processes one page of ten GitHub results. GET /api/analysis/issues/N and /api/analysis/duplicates/N require repository_id. Use /api/analysis/statistics/OWNER/REPO and /api/analysis/priority/OWNER/REPO for cached results. Refresh after edits. Old snapshots can include closed issues. Scores and priorities are estimates.
 
-PROVIDER=local uses basic title rules. For structured inference choose gemini or groq and supply its model and key. Only enable this with permission to send issue and code data to that provider. Set input and output prices in USD per million tokens for cost estimates. Missing prices produce null. FastEmbed downloads BGE small English v1.5 on first use. FAISS compares normalized vectors, suggesting pairs at cosine 0.85 or above for human review.
+PROVIDER=local uses basic title rules. For structured inference choose gemini or groq and supply its model and key. Only enable this with permission to send issue and code data to that provider. Set input and output prices in USD per million tokens for cost estimates. Missing prices produce null. The ONNX loader downloads BGE small English v1.5 on first use. FAISS compares normalized vectors, suggesting pairs at cosine 0.85 or above for human review.
 
 ### Indexing
 

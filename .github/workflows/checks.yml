@@ -1,0 +1,65 @@
+name: IssuePilot checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres@localhost/postgres
+      CLIENT_ID: test
+      CLIENT_SECRET: unused
+      APP_SLUG: test
+      APP_ID: '1'
+      PRIVATE_KEY_FILE: unused.pem
+      ORIGIN: https://localhost:8443
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pip install -r requirements.txt pytest pip-audit
+      - run: |
+          export DATABASE_URL="$TEST_DATABASE_URL"
+          export ENCRYPTION_KEY=$(python -c 'from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())')
+          alembic upgrade head
+          alembic check
+          python -m pytest -q
+      - run: pip-audit -r requirements.txt
+      - working-directory: web
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run dev -- --port 4173 &
+          sleep 5
+          node e2e.mjs
+      - run: docker build -t issuepilot .
+  deploy:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - env:
+          API_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK }}
+          WORKER_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK }}
+        run: |
+          curl --fail --silent --show-error -X POST "$API_HOOK"
+          curl --fail --silent --show-error -X POST "$WORKER_HOOK"

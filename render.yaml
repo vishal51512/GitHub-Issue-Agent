@@ -1,0 +1,40 @@
+databases:
+  - name: pilot-db
+    databaseName: pilot
+    ipAllowList: []
+services:
+  - type: keyvalue
+    name: pilot-limits
+    ipAllowList: []
+  - type: web
+    name: issuepilot-api
+    runtime: docker
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    preDeployCommand: alembic upgrade head
+    dockerCommand: uvicorn issuepilot.main:app --host 0.0.0.0 --port 8000 --no-access-log
+    envVars: &shared
+      - key: DATABASE_URL
+        fromDatabase: {name: pilot-db, property: connectionString}
+      - key: REDIS_URL
+        fromService: {name: pilot-limits, type: keyvalue, property: connectionString}
+      - key: PRIVATE_KEY_FILE
+        value: /etc/secrets/app.pem
+      - key: ORIGIN
+        sync: false
+      - key: APP_ID
+        sync: false
+      - key: APP_SLUG
+        sync: false
+      - key: CLIENT_ID
+        sync: false
+      - key: CLIENT_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+  - type: worker
+    name: issuepilot-worker
+    runtime: docker
+    autoDeployTrigger: "off"
+    dockerCommand: python -m issuepilot.worker
+    envVars: *shared

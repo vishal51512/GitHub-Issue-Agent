@@ -37,8 +37,6 @@ faiss-cpu==1.16.1
     # via -r requirements.in
 fastapi==0.168.4
     # via -r requirements.in
-fastembed==0.10.0
-    # via -r requirements.in
 filelock==4.7.0
     # via huggingface-hub
 flatbuffers==26.12.11
@@ -61,15 +59,14 @@ httpcore2==2.18.2
 httpx==0.28.1
     # via
     #   -r requirements.in
+    #   huggingface-hub
     #   langchain-core
     #   langgraph-sdk
 httpx2==2.18.2
+    # via langsmith
+huggingface-hub==1.33.0
     # via
-    #   huggingface-hub
-    #   langsmith
-huggingface-hub==2.8.0
-    # via
-    #   fastembed
+    #   -r requirements.in
     #   tokenizers
 idna==3.22
     # via
@@ -105,8 +102,6 @@ langgraph-sdk==0.4.17
     # via langgraph
 langsmith==0.18.3
     # via langchain-core
-loguru==0.8.0
-    # via fastembed
 mako==1.4.3
     # via alembic
 markupsafe==3.0.4
@@ -115,15 +110,12 @@ meteorjson==3.13.0
     # via
     #   langgraph-sdk
     #   langsmith
-mmh3==5.3.2
-    # via fastembed
 numpy==2.5.5
     # via
     #   faiss-cpu
-    #   fastembed
     #   onnxruntime
 onnxruntime==1.32.0
-    # via fastembed
+    # via -r requirements.in
 opentelemetry-api==1.46.2
     # via fastapi
 ormsgpack==1.13.1
@@ -135,12 +127,8 @@ packaging==26.4
     #   langchain-core
     #   langsmith
     #   onnxruntime
-pillow==13.0.0
-    # via fastembed
 protobuf==7.37.1
     # via onnxruntime
-py-rust-stemmers==0.1.8
-    # via fastembed
 pycparser==3.12
     # via cffi
 pydantic==2.14.4
@@ -166,7 +154,6 @@ redis==8.2.1
     # via -r requirements.in
 requests==2.34.2
     # via
-    #   fastembed
     #   langsmith
     #   requests-toolbelt
 requests-toolbelt==1.0.0
@@ -182,11 +169,9 @@ starlette==1.11.2
 tenacity==9.2.1
     # via langchain-core
 tokenizers==0.23.3
-    # via fastembed
+    # via -r requirements.in
 tqdm==4.70.2
-    # via
-    #   fastembed
-    #   huggingface-hub
+    # via huggingface-hub
 tree-sitter==0.25.2
     # via -r requirements.in
 tree-sitter-cpp==0.23.4
