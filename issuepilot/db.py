@@ -106,3 +106,6 @@ class CodeChunk(Artifact):__tablename__="code_chunks"
 class CodeSymbol(Artifact):__tablename__="symbols"
 class DependencyEdge(Artifact):__tablename__="edges"
 class IndexingJob(Artifact):__tablename__="index_jobs"
+
+class PlanRun(Artifact):__tablename__="plan_runs"
+class Checkpoint(Artifact):__tablename__="checkpoints"

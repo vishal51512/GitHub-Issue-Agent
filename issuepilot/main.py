@@ -197,3 +197,27 @@ async def symbols(ctx:Ctx,id:int):
 async def query(ctx:Ctx,id:int,q:str=Query(min_length=2,max_length=500),language:str|None=None):
     return await search(await store_for(ctx,id),q,language)
 
+
+from .planning import plan
+from .db import PlanRun
+@app.post("/api/planner/{issue_number}")
+async def start_plan(ctx:Ctx,issue_number:int,repository_id:int):
+    return await plan(await store_for(ctx,repository_id),issue_number)
+
+@app.get("/api/planner/runs/{run_id}")
+async def read_plan(ctx:Ctx,run_id:str,repository_id:int):
+    return await required(await store_for(ctx,repository_id),PlanRun,run_id)
+
+@app.get("/api/planner/runs/{run_id}/result")
+async def result(ctx:Ctx,run_id:str,repository_id:int):
+    return (await read_plan(ctx,run_id,repository_id))["result"]
+
+async def transition(s,model,key,expected,status):
+    row=await s.db.scalar(s.query(model).where(model.key==key).with_for_update())
+    if not row or row.data["status"] not in expected:raise HTTPException(409,"Invalid transition")
+    row.data=dict(row.data,status=status,trace=row.data["trace"]+[dict(node=status,at=time.time())])
+    return row.data
+
+@app.post("/api/planner/runs/{run_id}/{decision}")
+async def decide(ctx:Ctx,run_id:str,repository_id:int,decision:str=Path(pattern="^(approve|reject)$")):
+    return await transition(await store_for(ctx,repository_id),PlanRun,run_id,["pending"],{"approve":"approved","reject":"rejected"}[decision])

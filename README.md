@@ -53,3 +53,7 @@ PROVIDER=local uses basic title rules. For structured inference choose gemini or
 Run `python -m issuepilot.worker` separately for the PostgreSQL job queue. POST /api/repositories/ID/index with optional ref (branch or full commit), poll /api/repositories/ID/jobs, then use /structure, /symbols or /search?q=...&language=python under the repository URL. Related code uses /api/issues/N/related-code?repository_id=ID. Analyze the issue first.
 
 The worker fetches a shallow bare Git snapshot over HTTPS, without checkout or execution. Limits include 100 MB Git pack, 600 text files, 5 MB aggregate and 200 KB per file. Indexing reuses unchanged hashes. Structure includes manifest excerpts. Dependency edges estimate symbol references by name. Search scores combine cosine similarity with a small edge bonus, and indicate relevance only. Treat private source, analyses and embeddings as sensitive database content.
+
+### Planning and review
+
+POST /api/planner/N?repository_id=ID. The seven LangGraph steps store per-node outputs and a run trace in PostgreSQL. GET /api/planner/runs/RUN and /result with the same repository_id. POST to /approve or /reject on that run after reviewing evidence and compatibility. Local plans are templates. Validation checks paths, manifest references and acceptance test coverage. It cannot establish semantic correctness or package compatibility. No code changes occur on plan approval.

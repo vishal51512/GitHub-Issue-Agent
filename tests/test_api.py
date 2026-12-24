@@ -59,3 +59,10 @@ def test_index(client,monkeypatch):
     assert client.get("/api/repositories/70/jobs").json()[0]["status"]=="complete"
     for q,path in [("Crash on login","login.py"),("export csv","export.py"),("dark mode","theme.ts")]:
         assert client.get("/api/repositories/70/search",params={"q":q}).json()[0]["path"]==path
+    client.post("/api/analysis/org/demo")
+    run=client.post("/api/planner/7?repository_id=70").json()
+    assert run["status"]=="pending" and len(run["trace"])==7
+    assert run["result"]["affected_files"]==["login.py"]
+    prefix="/api/planner/runs/"+run["id"]
+    assert client.post(prefix+"/approve?repository_id=70").json()["status"]=="approved"
+    assert client.post(prefix+"/reject?repository_id=70").status_code==409
