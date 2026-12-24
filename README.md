@@ -33,3 +33,11 @@ python3 agent.py owner/repo --issue 123 --email
 Each invocation sends one plain-text report over Gmail SMTP with TLS to the authenticated address. The default email covers up to ten newest matching issues, including source excerpts. Only send content you can share with Gmail. No schedule is enabled. Empty results produce a status email.
 
 Planning reports sort by estimated difficulty. Explicit difficulty labels take precedence. High-risk title terms such as migrations suggest Hard, good first issues and documentation titles suggest Easy, and other issues default to Medium. Review the rationale before picking work. The discovery-only --list mode skips planning and email.
+
+## IssuePilot AI API
+
+Use Python 3.12, PostgreSQL 16 and a GitHub App with metadata, issues and contents read access. Set its user authorization callback to your HTTPS origin followed by `/auth/github/callback`. Copy .env.example to .env, set the App fields and use an absolute path to the PEM file outside this repository. Generate ENCRYPTION_KEY with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Use a random hex database password.
+
+Install requirements.txt, run `alembic upgrade head`, then `uvicorn issuepilot.main:app --no-access-log` behind a same-origin HTTPS proxy that omits query strings from logs. Alternatively use `docker compose run --rm api alembic upgrade head` then `docker compose up -d`. Ensure the container user can read the key. Interactive reference at /docs.
+
+Sign in at /auth/github/login, use /api/me for the install link, then list /api/installations and /api/repositories?installation_id=ID before requesting issues. Use page starting at 1. GitHub issue pages can be short or empty after excluding pull requests. Use comments=true for the first 100 comments and the comments endpoint for subsequent pages. Send Origin and X-CSRF-Token from /api/me for mutations. Sessions expire after at most eight hours. Sign in again on 401, respect Retry-After on 429. Keep the encryption key separate from backups.

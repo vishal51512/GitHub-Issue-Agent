@@ -1,0 +1,129 @@
+import base64,hashlib,hmac,json,logging,secrets,time
+from datetime import datetime, timezone,timedelta
+from urllib.parse import urlencode
+from typing import Annotated
+import httpx
+from fastapi import FastAPI,Request,Depends,HTTPException,Path,Query
+from fastapi.responses import JSONResponse,RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy import delete,text
+from .db import cfg,Session,OAuthSession,User,GitHubAccount,cipher,save
+from . import github as gh
+
+app=FastAPI(title="IssuePilot AI")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log=logging.getLogger("issuepilot")
+log.setLevel(logging.INFO)
+log.addHandler(logging.StreamHandler())
+COOKIE="__Host-pilot"
+limits={}
+
+def digest(s:str)->str:return hashlib.sha256(s.encode()).hexdigest()
+def now():return datetime.now(timezone.utc)
+def sid(req):return digest(req.cookies.get(COOKIE,""))
+def csrf(req):return hmac.digest(cfg.encryption_key.get_secret_value().encode(),sid(req).encode(),"sha256").hex()
+
+@app.exception_handler(RequestValidationError)
+async def bad_input(req,exc): return JSONResponse({"detail":"Invalid input"},422)
+
+@app.middleware("http")
+async def guard(req:Request,call_next):
+    start=time.monotonic()
+    trace=secrets.token_hex(8)
+    key=req.client.host if req.client else "local"
+    minute=int(start//60)
+    if limits.get(key,(0,))[0]!=minute:limits[key]=[minute,0]
+    limits[key][1]+=1
+    try:
+        if limits[key][1]>120:response=JSONResponse({"detail":"Too many requests"},429,headers={"Retry-After":"60"})
+        elif req.method not in ("GET","HEAD") and (req.headers.get("origin")!=cfg.origin or not secrets.compare_digest(req.headers.get("x-csrf-token","").encode(),csrf(req).encode())):
+            response=JSONResponse({"detail":"Invalid CSRF token or origin"},403)
+        else: response=await call_next(req)
+    except httpx.HTTPError:response=JSONResponse({"detail":"Upstream unavailable"},502)
+    except Exception as exc:
+        log.error(json.dumps(dict(trace=trace,error=type(exc).__name__)))
+        response=JSONResponse({"detail":"Internal error"},500)
+    response.headers.update({"Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Request-ID":trace,"X-Frame-Options":"DENY"})
+    log.info(json.dumps(dict(trace=trace,route=getattr(req.scope.get("route"),"path","unknown"),status=response.status_code,ms=int((time.monotonic()-start)*1000))))
+    return response
+
+async def identity(req:Request):
+    async with Session() as db:
+        session=await db.get(OAuthSession,sid(req))
+        if not session or not session.uid or session.expires<=now():raise HTTPException(401,"Sign in required")
+        account=await db.get(GitHubAccount,session.uid)
+        yield db,session.uid,cipher.decrypt(account.token).decode()
+        await db.commit()
+
+Ctx=Annotated[tuple,Depends(identity)]
+Name=Annotated[str,Path(pattern=r"^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$")]
+Page=Annotated[int,Query(ge=1,le=10000)]
+callback=cfg.origin+"/auth/github/callback"
+
+@app.get("/health")
+async def health():
+    async with Session() as db:await db.execute(text("select 1"))
+    return {"status":"ok"}
+
+def redirect(url,raw,ttl):
+    response=RedirectResponse(url,303)
+    response.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite="lax",max_age=ttl)
+    return response
+
+@app.get("/auth/github/login")
+async def login(req:Request):
+    raw,state=secrets.token_urlsafe(48),secrets.token_urlsafe(32)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(raw.encode()).digest()).decode().rstrip("=")
+    async with Session.begin() as db:
+        await db.execute(delete(OAuthSession).where((OAuthSession.expires<=now())|(OAuthSession.digest==sid(req))))
+        db.add(OAuthSession(digest=digest(raw),state=digest(state),expires=now()+timedelta(minutes=10)))
+    params=urlencode(dict(client_id=cfg.client_id,redirect_uri=callback,state=state,code_challenge=challenge,code_challenge_method="S256"))
+    return redirect("https://github.com/login/oauth/authorize?"+params,raw,600)
+
+@app.get("/auth/github/callback")
+async def finish(req:Request,state:str=Query(min_length=32,max_length=128),code:str=Query(min_length=1,max_length=256)):
+    async with Session.begin() as db:
+        match=await db.scalar(delete(OAuthSession).where(OAuthSession.digest==sid(req),OAuthSession.state==digest(state),OAuthSession.expires>now()).returning(OAuthSession.digest))
+        if not match:raise HTTPException(400,"Invalid or expired login")
+    result=await gh.request("oauth",method="POST",body=dict(client_id=cfg.client_id,client_secret=cfg.client_secret.get_secret_value(),code=code,redirect_uri=callback,code_verifier=req.cookies[COOKIE]))
+    token=result["access_token"]
+    user=await gh.request("/user",token)
+    raw=secrets.token_urlsafe(48)
+    ttl=min(28800,result.get("expires_in",28800))
+    async with Session.begin() as db:
+        await save(db,User,id=user["id"],login=user["login"])
+        await save(db,GitHubAccount,uid=user["id"],token=cipher.encrypt(token.encode()))
+        db.add(OAuthSession(digest=digest(raw),uid=user["id"],expires=now()+timedelta(seconds=ttl)))
+    return redirect("/",raw,ttl)
+
+@app.get("/api/me")
+async def me(req:Request,ctx:Ctx):
+    return dict(login=(await ctx[0].get(User,ctx[1])).login,csrf=csrf(req),install_url=f"https://github.com/apps/{cfg.app_slug}/installations/new")
+
+@app.post("/auth/logout")
+async def logout(req:Request,ctx:Ctx):
+    await ctx[0].execute(delete(OAuthSession).where(OAuthSession.digest==sid(req)))
+    response=JSONResponse({"ok":True})
+    response.delete_cookie(COOKIE,secure=True,httponly=True)
+    return response
+
+@app.get("/api/installations")
+async def installations(ctx:Ctx,page:Page=1):return await gh.installations(ctx,page)
+
+@app.get("/api/repositories")
+async def repositories(ctx:Ctx,installation_id:int=Query(gt=0),page:Page=1):
+    return await gh.repositories(ctx,installation_id,page)
+
+@app.get("/api/repositories/{repository_id}")
+async def repository(ctx:Ctx,repository_id:int):
+    return (await gh.authorize(ctx,repository_id))[1]
+
+@app.get("/api/issues/{owner}/{repo}")
+async def issues(ctx:Ctx,owner:Name,repo:Name,page:Page=1,per_page:int=Query(20,ge=1,le=100),comments:bool=False):
+    record,_=await gh.authorize(ctx,owner+"/"+repo)
+    return await gh.issues(ctx,record,page,per_page,comments)
+
+@app.get("/api/repositories/{repo_id}/issues/{number}/comments")
+async def comments(ctx:Ctx,repo_id:int,number:int,page:Page=1):
+    record,_=await gh.authorize(ctx,repo_id)
+    return await gh.discussion(ctx,record,number,page)
