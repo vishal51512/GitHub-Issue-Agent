@@ -356,3 +356,27 @@ def test_github_quota(monkeypatch):
         asyncio.run(github.request("/user"))
     assert error.value.status_code == 429
     assert error.value.headers["Retry-After"] == "17"
+
+
+def test_redis_quota(client, monkeypatch):
+    import os
+    import time
+    from redis.asyncio import Redis
+    from issuepilot import main
+
+    url = os.getenv("TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Use an isolated TEST_REDIS_URL to exercise Redis limits")
+    redis = Redis.from_url(url)
+    key = f"usage:42:{int(time.time() // 86400)}"
+    monkeypatch.setattr(main, "redis", redis)
+    monkeypatch.setenv("DAILY_UNITS", "1")
+    try:
+        assert client.get("/api/me").status_code == 200
+        response = client.get("/api/me")
+        assert response.status_code == 429
+        assert int(response.headers["retry-after"]) > 0
+        assert client.post("/auth/logout").status_code == 200
+    finally:
+        client.portal.call(redis.delete, key)
+        client.portal.call(redis.aclose)
